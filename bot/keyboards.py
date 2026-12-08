@@ -92,7 +92,7 @@ def main_menu_kb(is_admin: bool = False) -> InlineKeyboardMarkup:
     if not has_wc:
         extra_rows.append([
             InlineKeyboardButton(text="🌐 List Wildcard", callback_data="user_wildcard_list"),
-            InlineKeyboardButton(text="🛠 Inject Config Luar", callback_data="ext_bug_start")
+            InlineKeyboardButton(text="🛠 Sub Convert", callback_data="ext_bug_start")
         ])
     if not has_chk:
         extra_rows.append([

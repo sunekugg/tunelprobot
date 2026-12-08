@@ -2061,7 +2061,7 @@ async def fsm_bug_checker_scan(message: Message, state: FSMContext):
         btns = [
             [
                 InlineKeyboardButton(text=f"⚡ Langsung Inject ({best_mode.upper()})", callback_data=f"scan_use_myacc:{best_mode}:{h_short}"),
-                InlineKeyboardButton(text="🛠 Inject Config Luar", callback_data="ext_bug_start")
+                InlineKeyboardButton(text="🛠 Sub Convert", callback_data="ext_bug_start")
             ]
         ]
         if adm:
