@@ -2416,35 +2416,9 @@ async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bo
     else:
         wel_body = "Selamat datang di <b>Layanan Manajemen Akun VPN Otomatis</b>."
 
-    wib_str = now_wib().strftime("%Y-%m-%d %H:%M WIB")
-    theme = get_ui_theme_sync()
-
-    if theme == "tree":
-        status_box = (
-            "╭─── 📊 <b>STATUS &amp; HAK AKSES ANDA</b>\n"
-            f"├─ 🕒 <b>Waktu Server:</b> <code>{wib_str}</code>\n"
-            f"├─ 📊 <b>Batas Buat Akun:</b> <code>{quota_line_str}</code>\n"
-            f"╰─ ⏳ <b>Masa Aktif Akun:</b> <code>{dur_str}</code> | <b>Limit IP:</b> <code>{lim_str}</code>"
-        )
-    elif theme == "compact":
-        status_box = (
-            "<blockquote>📊 <b>STATUS &amp; HAK AKSES ANDA</b>\n"
-            f"🕒 <b>Waktu Server:</b> <code>{wib_str}</code>\n"
-            f"📊 <b>Batas Buat Akun:</b> <code>{quota_line_str}</code>\n"
-            f"⏳ <b>Masa Aktif Akun:</b> <code>{dur_str}</code> | <b>Limit IP:</b> <code>{lim_str}</code></blockquote>"
-        )
-    else:
-        status_box = (
-            "📊 <b>Status &amp; Hak Akses Anda:</b>\n"
-            f"🕒 <b>Waktu Server:</b> <code>{wib_str}</code>\n"
-            f"📊 <b>Batas Buat Akun:</b> <code>{quota_line_str}</code>\n"
-            f"⏳ <b>Masa Aktif Akun:</b> <code>{dur_str}</code> | <b>Limit IP:</b> <code>{lim_str}</code>"
-        )
-
     text = (
         f"👋 Halo, <b>{safe_name}</b>!\n"
         f"{wel_body}\n\n"
-        f"{status_box}\n\n"
         "Silakan pilih menu di bawah ini:"
     )
     return text, main_menu_kb(adm)
