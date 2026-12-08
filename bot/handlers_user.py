@@ -1756,6 +1756,7 @@ from aiogram.types import (
     BufferedInputFile, ReplyKeyboardRemove
 )
 from .config import DB_PATH, DOMAIN, ADMIN_ID, ADMIN_IDS
+from .sanitize import sanitize_html
 from .db import (
     get_setting, set_setting, is_user_admin, check_daily_creation_quota,
     get_effective_limit_ip, get_effective_duration, get_server_by_id,
@@ -2402,7 +2403,7 @@ async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bo
 
     safe_name = html.escape(full_name or "Pengguna")
     if custom_wel:
-        base_wel = html.escape(custom_wel) if escape_custom else custom_wel
+        base_wel = html.escape(custom_wel) if escape_custom else sanitize_html(custom_wel)
         wel_body = (
             base_wel
             .replace("{name}", safe_name)

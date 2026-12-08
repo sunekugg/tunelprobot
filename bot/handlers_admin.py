@@ -15,6 +15,7 @@ import subprocess
 import uuid
 import types
 import aiosqlite
+from .sanitize import sanitize_html
 from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -2339,7 +2340,7 @@ async def fsm_adm_save_welcome_unified(message: Message, state: FSMContext):
         "━━━━━━━━━━━━━━━━━━━━━━\n"
         + "\n".join(status_lines) + "\n\n"
         "📋 <b>Teks Sambutan Aktif:</b>\n"
-        f"{cur_wel_saved}\n"
+        f"{sanitize_html(cur_wel_saved)}\n"
         "━━━━━━━━━━━━━━━━━━━━━━\n"
         "💡 <i>Ketik /start atau klik tombol di bawah untuk melihat hasilnya.</i>"
     )
