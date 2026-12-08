@@ -298,7 +298,7 @@ async def is_user_admin(tg_id: int) -> bool:
             return bool(row and row[0] == 1)
 
 async def has_panel_access(tg_id: int) -> bool:
-    """Akses Panel Administrator: hanya ADMIN_ID / ADMIN_IDS / admin_role='full'."""
+    """Akses Panel Admin: hanya ADMIN_ID / ADMIN_IDS / admin_role='full'."""
     if tg_id == ADMIN_ID or tg_id in ADMIN_IDS:
         return True
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:

@@ -9,7 +9,7 @@ def main_menu_kb(is_admin: bool = False) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="ℹ️ Info Server & Aturan", callback_data="server_info")]
     ]
     if is_admin:
-        rows.append([InlineKeyboardButton(text="👑 Panel Administrator", callback_data="admin_panel")])
+        rows.append([InlineKeyboardButton(text="👑 Panel Admin", callback_data="admin_panel")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def admin_menu_kb(bot_enabled: bool = True) -> InlineKeyboardMarkup:

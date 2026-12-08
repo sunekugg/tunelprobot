@@ -44,7 +44,7 @@ from .states import CreateXrayFSM, CreateSSHFSM, CreateZivpnFSM, BugInjectFSM
 router = Router()
 
 async def _menu_kb(uid: int) -> InlineKeyboardMarkup:
-    """Menu utama user; tombol Panel Administrator hanya muncul untuk Admin Penuh."""
+    """Menu utama user; tombol Panel Admin hanya muncul untuk Admin Penuh."""
     return main_menu_kb(await has_panel_access(uid))
 
 # Durasi akun dipilih Admin via tombol di menu utama; user biasa pakai durasi efektif.
@@ -152,7 +152,7 @@ async def cb_cancel_fsm(call: CallbackQuery, state: FSMContext):
     if back_target == "admin_panel" and await has_panel_access(call.from_user.id):
         from .keyboards import admin_menu_kb
         bot_on = (await get_setting("bot_enabled")) == "1"
-        await _safe_edit(call, "👑 <b>Panel Administrator</b>", reply_markup=admin_menu_kb(bot_on))
+        await _safe_edit(call, "👑 <b>Panel Admin</b>", reply_markup=admin_menu_kb(bot_on))
     else:
         await cb_menu_main(call, state)
     await call.answer("Dibatalkan.")

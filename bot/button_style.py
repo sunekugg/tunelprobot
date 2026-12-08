@@ -13,7 +13,7 @@ Aturan konsisten untuk seluruh bot:
   success (hijau) : info & positif — Akun Saya, Info Server, Referral,
                     Wildcard, Sub Convert, Cek Status Bug, Cek Online,
                     Statistik, Log, Unlock/Reset limit
-  danger  (merah) : hapus & admin — Hapus Akun, Panel Administrator,
+  danger  (merah) : hapus & admin — Hapus Akun, Panel Admin,
                     purge, kick, blokir
   default         : navigasi netral — Kembali, Batal, Tutup
 """
@@ -42,7 +42,7 @@ _FORCE_SUCCESS_CB = {
 }
 _FORCE_DANGER_CB = {"delete_menu", "admin_panel", "adm_purge_menu", "adm_del_all_ask"}
 
-_DANGER_TEXT = re.compile(r"Hapus|Panel Administrator|Blokir|Ban\b|Kick", re.I)
+_DANGER_TEXT = re.compile(r"Hapus|Panel Admin|Blokir|Ban\b|Kick", re.I)
 _SUCCESS_TEXT = re.compile(
     r"Akun Saya|Data Pemakaian|Info Server|Referral|Wildcard|Sub Convert|"
     r"Cek Status Bug|Cek User Online|Statistik|Log|Unlock|Reset Limit",

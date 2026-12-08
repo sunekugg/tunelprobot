@@ -57,7 +57,7 @@ class _PanelGateMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):
         cb = (event.data or "") if isinstance(event, CallbackQuery) else ""
         if cb.startswith("adm") and not await has_panel_access(event.from_user.id):
-            await event.answer("⛔ Panel Administrator hanya untuk Admin Penuh.", show_alert=True)
+            await event.answer("⛔ Panel Admin hanya untuk Admin Penuh.", show_alert=True)
             return
         return await handler(event, data)
 
@@ -68,7 +68,7 @@ async def _guard_admin(event) -> bool:
     if not await has_panel_access(uid):
         if isinstance(event, CallbackQuery):
             msg = (
-                "⛔ Panel Administrator hanya untuk Admin Penuh."
+                "⛔ Panel Admin hanya untuk Admin Penuh."
                 if await is_user_admin(uid)
                 else "⛔ Akses khusus Administrator!"
             )
@@ -81,7 +81,7 @@ async def _render_admin_home(call_or_msg):
     bot_on = (await get_setting("bot_enabled")) == "1"
     status_str = "🟢 AKTIF (ON)" if bot_on else "🔴 NONAKTIF (OFF)"
     text = (
-        "👑 <b>Panel Administrator VPN</b>\n"
+        "👑 <b>Panel Admin VPN</b>\n"
         f"• <b>Status Bot untuk User:</b> <code>{status_str}</code>\n"
         f"• <b>Waktu Server (WIB):</b> <code>{now_wib().strftime('%Y-%m-%d %H:%M WIB')}</code>\n\n"
         "Pilih menu pengelolaan di bawah ini:"
@@ -152,7 +152,7 @@ async def cb_adm_purge_exec(call: CallbackQuery):
         f"✅ <b>Pembersihan Selesai!</b>\n\n• <b>Total Dihapus:</b> <code>{cnt} akun</code>\n• <b>Daftar Akun:</b> <code>{html.escape(preview)}</code>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="⬅️ Kembali ke Menu Pembersihan", callback_data="adm_purge_menu")],
-            [InlineKeyboardButton(text="👑 Panel Administrator", callback_data="admin_panel")]
+            [InlineKeyboardButton(text="👑 Panel Admin", callback_data="admin_panel")]
         ])
     )
 
@@ -1131,7 +1131,7 @@ async def cb_adm_admin_add(call: CallbackQuery, state: FSMContext):
         "━━━━━━━━━━━━━━━━━━━━━━\n"
         "Kirim <b>ID Telegram</b> (angka) calon admin.\n\n"
         "Hak akses: buat akun <b>unlimited</b> + atur durasi.\n"
-        "Tidak bisa masuk Panel Administrator.",
+        "Tidak bisa masuk Panel Admin.",
         reply_markup=cancel_kb("adm_users"),
     )
     await call.answer()
@@ -3185,7 +3185,7 @@ async def _process_admin_restore_document(message: Message, state: FSMContext):
 
     kb_ok = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💾 Menu Backup & Restore", callback_data="adm_backup_menu")],
-        [InlineKeyboardButton(text="👑 Panel Administrator", callback_data="admin_panel")],
+        [InlineKeyboardButton(text="👑 Panel Admin", callback_data="admin_panel")],
         [InlineKeyboardButton(text="🚀 Buka Menu Utama (/start)", callback_data="menu_main")]
     ])
     await wait_msg.edit_text(
