@@ -21,7 +21,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from .config import DB_PATH, DOMAIN, RESERVED_USERNAMES, now_wib, apply_prefix, USERNAME_PREFIX
 from .db import (
-    ensure_user, is_user_admin, get_setting, get_effective_limit_ip,
+    ensure_user, is_user_admin, has_panel_access, get_setting, get_effective_limit_ip,
     check_daily_creation_quota, record_account_creation, get_effective_duration, add_log,
     get_servers_with_usage, get_server_by_id,
     try_register_referral, reward_referral_on_first_account, get_ref_stats,
@@ -42,6 +42,10 @@ from .system_manager import (
 from .states import CreateXrayFSM, CreateSSHFSM, CreateZivpnFSM, BugInjectFSM
 
 router = Router()
+
+async def _menu_kb(uid: int) -> InlineKeyboardMarkup:
+    """Menu utama user; tombol Panel Administrator hanya muncul untuk Admin Penuh."""
+    return main_menu_kb(await has_panel_access(uid))
 
 # Durasi akun dipilih Admin via tombol di menu utama; user biasa pakai durasi efektif.
 async def _duration_choice_for(uid: int, state: FSMContext) -> str:
@@ -145,7 +149,7 @@ async def cb_copy_hint(call: CallbackQuery):
 async def cb_cancel_fsm(call: CallbackQuery, state: FSMContext):
     await state.clear()
     back_target = call.data.split(":", 1)[1]
-    if back_target == "admin_panel":
+    if back_target == "admin_panel" and await has_panel_access(call.from_user.id):
         from .keyboards import admin_menu_kb
         bot_on = (await get_setting("bot_enabled")) == "1"
         await _safe_edit(call, "👑 <b>Panel Administrator</b>", reply_markup=admin_menu_kb(bot_on))
@@ -268,7 +272,7 @@ async def cb_picked_server(call: CallbackQuery, state: FSMContext):
         allowed, deny_msg = await check_creation_allowed(uid)
         if not allowed and not await is_user_admin(uid):
             await state.clear()
-            await _safe_edit(call, f"⚠️ {deny_msg}", reply_markup=main_menu_kb(await is_user_admin(uid)))
+            await _safe_edit(call, f"⚠️ {deny_msg}", reply_markup=await _menu_kb(uid))
             await call.answer()
             return
 
@@ -322,7 +326,7 @@ async def fsm_zivpn_password(message: Message, state: FSMContext):
     data = await state.get_data()
     if datetime.datetime.now().timestamp() - data.get("started_at", 0) > 120:
         await state.clear()
-        await message.answer("⏱ Waktu input habis (timeout 2 menit).", reply_markup=main_menu_kb(await is_user_admin(message.from_user.id)))
+        await message.answer("⏱ Waktu input habis (timeout 2 menit).", reply_markup=await _menu_kb(message.from_user.id))
         return
 
     # ZiVPN hanya menerima alfanumerik: buang '-' & spasi, terapkan prefix.
@@ -366,7 +370,7 @@ async def fsm_zivpn_password(message: Message, state: FSMContext):
         dur_label=chosen_dur, dur_override=chosen_dur
     )
     if not ok:
-        await message.answer(f"❌ {res_txt}", reply_markup=main_menu_kb(await is_user_admin(uid)))
+        await message.answer(f"❌ {res_txt}", reply_markup=await _menu_kb(uid))
         return
     await message.answer("✅ Akun ZiVPN berhasil dibuat!")
 
@@ -376,7 +380,7 @@ async def fsm_xray_remark(message: Message, state: FSMContext):
     data = await state.get_data()
     if datetime.datetime.now().timestamp() - data.get("started_at", 0) > 120:
         await state.clear()
-        await message.answer("⏱ Waktu input habis (timeout 2 menit).", reply_markup=main_menu_kb(await is_user_admin(message.from_user.id)))
+        await message.answer("⏱ Waktu input habis (timeout 2 menit).", reply_markup=await _menu_kb(message.from_user.id))
         return
 
     proto = data.get("proto", "vless")
@@ -449,7 +453,7 @@ async def fsm_ssh_username(message: Message, state: FSMContext):
     data = await state.get_data()
     if datetime.datetime.now().timestamp() - data.get("started_at", 0) > 120:
         await state.clear()
-        await message.answer("⏱ Waktu input habis (timeout 2 menit).", reply_markup=main_menu_kb(await is_user_admin(message.from_user.id)))
+        await message.answer("⏱ Waktu input habis (timeout 2 menit).", reply_markup=await _menu_kb(message.from_user.id))
         return
 
     # user ketik tanpa prefix; bot tambahkan prefix otomatis
@@ -531,7 +535,7 @@ async def cb_confirm_ssh(call: CallbackQuery, state: FSMContext):
     def_spd = int((srv_row.get("speed_mbps") if srv_row else 0) or 0) or int(await get_setting("default_speed_mbps") or 0)
 
     if not await create_ssh_on_server(sid, uname, pwd_val):
-        await _safe_edit(call, "❌ Gagal membuat akun SSH pada server tujuan. Hubungi Admin.", reply_markup=main_menu_kb(await is_user_admin(uid)))
+        await _safe_edit(call, "❌ Gagal membuat akun SSH pada server tujuan. Hubungi Admin.", reply_markup=await _menu_kb(uid))
         return
 
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
@@ -2395,7 +2399,6 @@ from .system_manager import rank_servers_by_health
 from .ui_theme import get_ui_theme_sync, make_capacity_bar
 
 async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bool = False) -> tuple[str, InlineKeyboardMarkup]:
-    adm = await is_user_admin(uid)
     _, used, max_lim, reset_str = await check_daily_creation_quota(uid)
     lim_ip = await get_effective_limit_ip(uid)
     lim_str = "Unlimited" if lim_ip == 0 else f"{lim_ip} IP"
@@ -2453,7 +2456,7 @@ async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bo
         f"{status_box}\n\n"
         "Silakan pilih menu di bawah ini:"
     )
-    return text, main_menu_kb(adm)
+    return text, main_menu_kb(await has_panel_access(uid))
 
 @router.callback_query(F.data.in_({"server_info", "server_info_refresh"}))
 async def cb_server_info_enhanced(call: CallbackQuery):

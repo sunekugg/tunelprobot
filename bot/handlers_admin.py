@@ -16,13 +16,14 @@ import uuid
 import types
 import aiosqlite
 from .sanitize import sanitize_html
-from aiogram import Router, F
+from aiogram import Router, F, BaseMiddleware
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
 from .config import DB_PATH, DOMAIN, now_wib
 from .db import (
-    is_user_admin, get_setting, set_setting, get_effective_limit_ip,
+    is_user_admin, has_panel_access, set_admin_role, list_admins,
+    get_setting, set_setting, get_effective_limit_ip,
     get_effective_daily_limit, get_effective_quota_window, parse_window_str, reset_all_creation_limits, reset_user_creation_limit, add_log,
     get_servers_with_usage, get_server_by_id
 )
@@ -46,15 +47,32 @@ from .system_manager import (
 from .states import (
     AdminCustomAccountFSM, AdminUserEditFSM, AdminByIdFSM, AdminAccountEditFSM,
     AdminForceJoinFSM, AdminSettingFSM, AdminBroadcastFSM, AdminRestoreFSM,
-    AdminServerFSM, AdminPurgeOverlimitFSM
+    AdminServerFSM, AdminPurgeOverlimitFSM, AdminAddFSM
 )
 
 router = Router()
 
+class _PanelGateMiddleware(BaseMiddleware):
+    """Blokir semua callback panel admin bagi Admin Terbatas (admin_role='limited')."""
+    async def __call__(self, handler, event, data):
+        cb = (event.data or "") if isinstance(event, CallbackQuery) else ""
+        if cb.startswith("adm") and not await has_panel_access(event.from_user.id):
+            await event.answer("⛔ Panel Administrator hanya untuk Admin Penuh.", show_alert=True)
+            return
+        return await handler(event, data)
+
+router.callback_query.middleware(_PanelGateMiddleware())
+
 async def _guard_admin(event) -> bool:
-    if not await is_user_admin(event.from_user.id):
+    uid = event.from_user.id
+    if not await has_panel_access(uid):
         if isinstance(event, CallbackQuery):
-            await event.answer("⛔ Akses khusus Administrator!", show_alert=True)
+            msg = (
+                "⛔ Panel Administrator hanya untuk Admin Penuh."
+                if await is_user_admin(uid)
+                else "⛔ Akses khusus Administrator!"
+            )
+            await event.answer(msg, show_alert=True)
         return False
     return True
 
@@ -1089,15 +1107,94 @@ async def fsm_adm_clim(message: Message, state: FSMContext):
 
 @router.callback_query(F.data == "adm_users")
 async def cb_adm_users(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         async with db.execute("SELECT tg_id, username, full_name, is_banned, custom_quota FROM users ORDER BY created_at DESC LIMIT 20") as cur:
             rows = await cur.fetchall()
     btns = [[InlineKeyboardButton(text="🔍 Atur User via Input ID", callback_data="adm_usr_by_id"), InlineKeyboardButton(text="🔄 Reset Limit Semua", callback_data="adm_reset_all_limits")]]
+    btns.append([InlineKeyboardButton(text="➕ Tambah Admin Terbatas", callback_data="adm_admin_add"), InlineKeyboardButton(text="👑 Daftar Admin", callback_data="adm_admin_list")])
     for tg_id, uname, fname, banned, c_quota in rows:
         btns.append([InlineKeyboardButton(text=f"{'🚫' if banned else '👤'} {fname or uname or tg_id} ({tg_id})", callback_data=f"adm_usr_detail:{tg_id}")])
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin_panel")])
     await _safe_edit(call, "👤 <b>Kelola User & Kuota Harian</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
     await call.answer()
+
+@router.callback_query(F.data == "adm_admin_add")
+async def cb_adm_admin_add(call: CallbackQuery, state: FSMContext):
+    if not await _guard_admin(call):
+        return
+    await state.set_state(AdminAddFSM.tg_id)
+    await _safe_edit(
+        call,
+        "➕ <b>TAMBAH ADMIN TERBATAS</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        "Kirim <b>ID Telegram</b> (angka) calon admin.\n\n"
+        "Hak akses: buat akun <b>unlimited</b> + atur durasi.\n"
+        "Tidak bisa masuk Panel Administrator.",
+        reply_markup=cancel_kb("adm_users"),
+    )
+    await call.answer()
+
+@router.message(AdminAddFSM.tg_id)
+async def fsm_adm_admin_add(message: Message, state: FSMContext):
+    if not await has_panel_access(message.from_user.id):
+        await state.clear()
+        return
+    txt = (message.text or "").strip()
+    if not txt.isdigit():
+        await message.answer("❌ ID harus angka. Kirim ulang atau tekan Batal.", reply_markup=cancel_kb("adm_users"))
+        return
+    tid = int(txt)
+    if tid == message.from_user.id or await has_panel_access(tid):
+        await message.answer("❌ ID tersebut sudah Admin Penuh / tidak bisa dijadikan Admin Terbatas.", reply_markup=cancel_kb("adm_users"))
+        return
+    await set_admin_role(tid, "limited")
+    await add_log(message.from_user.id, "ADMIN_ADD", f"{tid} dijadikan admin terbatas")
+    await state.clear()
+    await message.answer(
+        f"✅ <code>{tid}</code> sekarang <b>Admin Terbatas</b>.\n"
+        "Bisa buat akun unlimited & atur durasi, tanpa akses panel.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="👑 Daftar Admin", callback_data="adm_admin_list")],
+            [InlineKeyboardButton(text="⬅️ Kembali", callback_data="adm_users")],
+        ]),
+    )
+
+@router.callback_query(F.data == "adm_admin_list")
+async def cb_adm_admin_list(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    admins = await list_admins()
+    btns = []
+    for a in admins:
+        role = "👑 Penuh" if a["admin_role"] == "full" else "🧑‍💻 Terbatas"
+        btns.append([InlineKeyboardButton(
+            text=f"{role} • {a['full_name'] or a['username'] or a['tg_id']} ({a['tg_id']})",
+            callback_data=f"adm_admin_del:{a['tg_id']}",
+        )])
+    btns.append([InlineKeyboardButton(text="➕ Tambah Admin Terbatas", callback_data="adm_admin_add")])
+    btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="adm_users")])
+    await _safe_edit(
+        call,
+        "👑 <b>DAFTAR ADMIN</b>\n━━━━━━━━━━━━━━━━━━━━━━\n"
+        "Klik tombol <b>Terbatas</b> untuk mencabut aksesnya. Admin Penuh tidak bisa dicabut dari sini.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=btns),
+    )
+    await call.answer()
+
+@router.callback_query(F.data.startswith("adm_admin_del:"))
+async def cb_adm_admin_del(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    tid = int(call.data.split(":", 1)[1])
+    if await has_panel_access(tid):
+        await call.answer("⛔ Admin Penuh tidak bisa dicabut dari panel.", show_alert=True)
+        return
+    await set_admin_role(tid, "")
+    await add_log(call.from_user.id, "ADMIN_DEL", f"{tid} dicabut akses admin")
+    await call.answer("✅ Akses admin dicabut.", show_alert=True)
+    await cb_adm_admin_list(call)
 
 @router.callback_query(F.data == "adm_usr_by_id")
 async def cb_adm_usr_by_id(call: CallbackQuery, state: FSMContext):

@@ -71,6 +71,7 @@ async def init_db():
             username TEXT,
             full_name TEXT,
             is_admin INTEGER DEFAULT 0,
+            admin_role TEXT DEFAULT 'full',
             is_banned INTEGER DEFAULT 0,
             custom_quota INTEGER DEFAULT -1,
             custom_quota_window TEXT DEFAULT '',
@@ -119,6 +120,7 @@ async def init_db():
 
         for alter_sql in [
             "ALTER TABLE users ADD COLUMN custom_quota_window TEXT DEFAULT ''",
+            "ALTER TABLE users ADD COLUMN admin_role TEXT DEFAULT 'full'",
             "ALTER TABLE users ADD COLUMN referred_by INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN ref_rewarded INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN bonus_create INTEGER DEFAULT 0",
@@ -208,11 +210,11 @@ async def init_db():
                 "INSERT OR IGNORE INTO users (tg_id, username, full_name, is_admin) VALUES (?, 'admin', 'Master Admin', 1)",
                 (master,)
             )
-            await db.execute("UPDATE users SET is_admin = 1 WHERE tg_id = ?", (master,))
+            await db.execute("UPDATE users SET is_admin = 1, admin_role = 'full' WHERE tg_id = ?", (master,))
         for extra in ADMIN_IDS:
             if extra and extra != master:
                 await db.execute("INSERT OR IGNORE INTO users (tg_id, username, full_name, is_admin) VALUES (?, '', '', 1)", (extra,))
-                await db.execute("UPDATE users SET is_admin = 1 WHERE tg_id = ?", (extra,))
+                await db.execute("UPDATE users SET is_admin = 1, admin_role = 'full' WHERE tg_id = ?", (extra,))
         await db.commit()
 
 async def get_servers_with_usage(only_active: bool = True) -> list[dict]:
@@ -294,6 +296,42 @@ async def is_user_admin(tg_id: int) -> bool:
         async with db.execute("SELECT is_admin FROM users WHERE tg_id = ?", (tg_id,)) as cur:
             row = await cur.fetchone()
             return bool(row and row[0] == 1)
+
+async def has_panel_access(tg_id: int) -> bool:
+    """Akses Panel Administrator: hanya ADMIN_ID / ADMIN_IDS / admin_role='full'."""
+    if tg_id == ADMIN_ID or tg_id in ADMIN_IDS:
+        return True
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute(
+            "SELECT is_admin, COALESCE(admin_role, 'full') FROM users WHERE tg_id = ?", (tg_id,)
+        ) as cur:
+            row = await cur.fetchone()
+    return bool(row and row[0] == 1 and row[1] == "full")
+
+async def set_admin_role(tg_id: int, role: str) -> None:
+    """role: 'full' | 'limited' | '' ('' = cabut status admin)."""
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        if role:
+            await db.execute(
+                "INSERT OR IGNORE INTO users (tg_id, username, full_name) VALUES (?, '', '')", (tg_id,)
+            )
+            await db.execute(
+                "UPDATE users SET is_admin = 1, admin_role = ? WHERE tg_id = ?", (role, tg_id)
+            )
+        else:
+            await db.execute(
+                "UPDATE users SET is_admin = 0, admin_role = '' WHERE tg_id = ?", (tg_id,)
+            )
+        await db.commit()
+
+async def list_admins() -> list[dict]:
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT tg_id, COALESCE(username, '') AS username, COALESCE(full_name, '') AS full_name, "
+            "COALESCE(admin_role, 'full') AS admin_role FROM users WHERE is_admin = 1 ORDER BY admin_role ASC, tg_id ASC"
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
 
 async def get_effective_limit_ip(tg_id: int, acc_limit_ip: int = -1) -> int:
     if acc_limit_ip is not None and int(acc_limit_ip) >= 0:

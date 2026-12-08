@@ -33,6 +33,9 @@ class AdminByIdFSM(StatesGroup):
     action = State()
     value = State()
 
+class AdminAddFSM(StatesGroup):
+    tg_id = State()
+
 class AdminAccountEditFSM(StatesGroup):
     acc_id = State()
     action = State()
