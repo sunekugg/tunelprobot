@@ -1399,7 +1399,6 @@ async def send_account_topic_notification(
             user_disp = html.escape(tg_uname)
         else:
             user_disp = "👤 Pengguna"
-        kat_badge = "🔑 AKUN REGULER"
         proto_map = {
             "ssh": "SSH & Dropbear (WS/TLS)",
             "trojan": "TROJAN (WS/gRPC/Upgrade)",
@@ -1418,7 +1417,6 @@ async def send_account_topic_notification(
             "🔔 <b>NOTIFIKASI PEMBUATAN AKUN BARU</b>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
             f"👤 <b>Pengguna:</b> {user_disp}\n"
-            f"🏷 <b>Kategori:</b> <code>{kat_badge}</code>\n"
             f"⚡ <b>Protokol:</b> <code>{proto_str}</code>\n"
             f"🔖 <b>Username:</b> <code>{html.escape(masked_uname)}</code>\n"
             f"🌐 <b>Server VPS:</b> <code>{html.escape(s_dom)}</code>\n"
