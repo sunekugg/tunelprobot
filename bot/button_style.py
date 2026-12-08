@@ -24,10 +24,9 @@ import re
 from aiogram.enums import ButtonStyle
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-# navigasi netral: biarkan warna default Telegram
-_NEUTRAL_CB = re.compile(
-    r"^(menu_main|menu_admin|close_|cancel_fsm|back$|.*_back$|back_)", re.I
-)
+# navigasi netral: TIDAK ADA — semua tombol wajib berwarna (permintaan user).
+# Tombol Kembali/Batal/Tutup kini ikut warna primary.
+
 _DANGER_CB = re.compile(
     r"(^|_)(del|delete|purge|remove|kick|ban|blokir)(_|$)|^delete_menu$|^admin_panel$|hapus",
     re.I,
@@ -43,7 +42,6 @@ _FORCE_SUCCESS_CB = {
 }
 _FORCE_DANGER_CB = {"delete_menu", "admin_panel", "adm_purge_menu", "adm_del_all_ask"}
 
-_NEUTRAL_TEXT = re.compile(r"^\s*(⬅️|❌)?\s*(Kembali|Batal|Tutup|Cancel|Back)\b", re.I)
 _DANGER_TEXT = re.compile(r"Hapus|Panel Administrator|Blokir|Ban\b|Kick", re.I)
 _SUCCESS_TEXT = re.compile(
     r"Akun Saya|Data Pemakaian|Info Server|Referral|Wildcard|Sub Convert|"
@@ -55,8 +53,6 @@ _SUCCESS_TEXT = re.compile(
 def _style_from_cb(cb: str) -> ButtonStyle | None:
     if cb in _FORCE_DANGER_CB:
         return ButtonStyle.DANGER
-    if _NEUTRAL_CB.search(cb):
-        return None
     if cb in _FORCE_SUCCESS_CB or _SUCCESS_CB.search(cb):
         return ButtonStyle.SUCCESS
     if _DANGER_CB.search(cb):
@@ -73,8 +69,6 @@ def style_for_button(btn: InlineKeyboardButton) -> ButtonStyle | None:
     if cb:
         return _style_from_cb(cb)
     text = btn.text or ""
-    if _NEUTRAL_TEXT.match(text):
-        return None
     if _DANGER_TEXT.search(text):
         return ButtonStyle.DANGER
     if _SUCCESS_TEXT.search(text):
