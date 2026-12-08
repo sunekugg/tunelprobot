@@ -1422,8 +1422,7 @@ async def send_account_topic_notification(
             f"🌐 <b>Server VPS:</b> <code>{html.escape(s_dom)}</code>\n"
             f"📶 <b>ISP Server:</b> <code>{isp_disp}</code>\n"
             f"⏳ <b>Masa Aktif:</b> <code>{html.escape(dur_label)} (Exp: {html.escape(expired_at)})</code>\n"
-            "━━━━━━━━━━━━━━━━━━━━━━\n"
-            "<i>Ingin membuat akun VPN gratis &amp; cepat? Klik tombol di bawah!</i>"
+            "━━━━━━━━━━━━━━━━━━━━━━"
         )
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🚀 Buat Akun VPN di Bot", url=bot_url)]
