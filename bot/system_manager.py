@@ -1393,10 +1393,12 @@ async def send_account_topic_notification(
         # di-tag tanpa menampilkan nama profilnya.
         tg_uname_raw = await get_user_tg_username(tg_id)
         tg_uname = ("@" + tg_uname_raw.lstrip("@")) if tg_uname_raw else ""
+        # Plain text mention: tanpa <a href> agar Telegram tidak membuat
+        # pratinjau profil (nama + foto user). "@user" tetap jadi tag.
         if tg_uname:
-            user_disp = f'<a href="https://t.me/{tg_uname.lstrip("@")}">{html.escape(tg_uname)}</a>'
+            user_disp = html.escape(tg_uname)
         else:
-            user_disp = f'<a href="tg://user?id={int(tg_id)}">👤 Pengguna</a>'
+            user_disp = "👤 Pengguna"
         kat_badge = "🔑 AKUN REGULER"
         proto_map = {
             "ssh": "SSH & Dropbear (WS/TLS)",
@@ -1428,7 +1430,8 @@ async def send_account_topic_notification(
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🚀 Buat Akun VPN di Bot", url=bot_url)]
         ])
-        kwargs = {"chat_id": chat_id, "text": text, "reply_markup": kb}
+        kwargs = {"chat_id": chat_id, "text": text, "reply_markup": kb,
+                  "link_preview_options": {"is_disabled": True}}
         if thread_id:
             kwargs["message_thread_id"] = thread_id
         await bot.send_message(**kwargs)
