@@ -2416,9 +2416,15 @@ async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bo
     else:
         wel_body = "Selamat datang di <b>Layanan Manajemen Akun VPN Otomatis</b>."
 
+    status_box = (
+        f"📊 <b>Batas Buat Akun:</b> <code>{quota_line_str}</code>\n"
+        f"⏳ <b>Masa Aktif Akun:</b> <code>{dur_str}</code> | <b>Limit IP:</b> <code>{lim_str}</code>"
+    )
+
     text = (
         f"👋 Halo, <b>{safe_name}</b>!\n"
         f"{wel_body}\n\n"
+        f"{status_box}\n\n"
         "Silakan pilih menu di bawah ini:"
     )
     return text, main_menu_kb(adm)
