@@ -9,6 +9,8 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import Message, CallbackQuery
 
+import bot.button_style  # noqa: F401  # warna tombol (primary/success/danger)
+
 from .config import BOT_TOKEN
 from .db import init_db
 from .force_join import ForceJoinMiddleware
