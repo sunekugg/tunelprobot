@@ -2242,6 +2242,7 @@ from aiogram.types import FSInputFile
 from .system_manager import refresh_all_servers_live_stats
 
 WELCOME_BANNER_PATH = "/root/tgbot-vpn/welcome_banner.jpg"
+WELCOME_VIDEO_PATH = "/root/tgbot-vpn/welcome_banner.mp4"
 
 
 
@@ -2301,6 +2302,29 @@ async def _send_welcome_screen(bot, chat_id: int, uid: int, full_name: str, edit
         text = extra_header + "\n" + text
     photo_id = (await get_setting("welcome_photo_id") or "").strip()
     has_local_banner = os.path.exists(WELCOME_BANNER_PATH) and os.path.getsize(WELCOME_BANNER_PATH) > 0
+    video_id = (await get_setting("welcome_video_id") or "").strip()
+    has_local_video = os.path.exists(WELCOME_VIDEO_PATH) and os.path.getsize(WELCOME_VIDEO_PATH) > 0
+
+    # 1a. Video Welcome: kirim video; caption dipisah jika teks > 1024 karakter
+    if video_id or has_local_video:
+        sent = None
+        try:
+            vid_arg = FSInputFile(WELCOME_VIDEO_PATH) if has_local_video else video_id
+            if len(text) <= 1024:
+                sent = await bot.send_video(chat_id=chat_id, video=vid_arg, caption=text, reply_markup=kb)
+            else:
+                await bot.send_video(chat_id=chat_id, video=vid_arg)
+                sent = await bot.send_message(chat_id=chat_id, text=text, reply_markup=kb)
+        except Exception:
+            sent = None
+        if sent:
+            track_bot_msg(chat_id, sent.message_id)
+            if edit_call and edit_call.message and edit_call.message.message_id != sent.message_id:
+                try:
+                    await edit_call.message.delete()
+                except Exception:
+                    pass
+            return sent
 
     # 1. Jika menggunakan Foto Banner: KIRIM foto baru DULU, baru hapus pesan lama
     if photo_id or has_local_banner:

@@ -1347,7 +1347,7 @@ async def cb_adm_settings(call: CallbackQuery):
         [InlineKeyboardButton(text="🔢 Limit IP Global", callback_data="adm_set_glim"), InlineKeyboardButton(text="🖼 Banner SSH (Auto-Sync)", callback_data="adm_set_key:ssh_banner")],
         [InlineKeyboardButton(text="🔔 Notifikasi Grup Topic (ON/OFF)", callback_data="adm_topic_notif")],
         [InlineKeyboardButton(text="📡 Notif Login & Report Online", callback_data="adm_login_notif")],
-        [InlineKeyboardButton(text="🎯 Preset Bug ISP", callback_data="adm_bug_presets"), InlineKeyboardButton(text="👋 Teks Welcome", callback_data="adm_set_key:welcome_text")],
+        [InlineKeyboardButton(text="🎯 Preset Bug ISP", callback_data="adm_bug_presets"), InlineKeyboardButton(text="👋 Welcome (Teks/Foto/Video)", callback_data="adm_welcome")],
         [InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin_panel")]
     ])
     await _safe_edit(call, text, reply_markup=kb)
@@ -2203,6 +2203,15 @@ from .system_manager import (
 )
 
 WELCOME_BANNER_PATH = "/root/tgbot-vpn/welcome_banner.jpg"
+WELCOME_VIDEO_PATH = "/root/tgbot-vpn/welcome_banner.mp4"
+
+
+def _rm_quiet(path: str) -> None:
+    try:
+        if os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
 
 class WelcomeEditFSM(StatesGroup):
     waiting_text = State()
@@ -2222,8 +2231,15 @@ async def cb_adm_edit_welcome_unified(call: CallbackQuery, state: FSMContext):
     await state.clear()
     cur_wel = (await get_setting("welcome_text")) or (await get_setting("welcome_message")) or ""
     cur_photo = (await get_setting("welcome_photo_id") or "").strip()
+    cur_video = (await get_setting("welcome_video_id") or "").strip()
     has_img = bool(cur_photo or (os.path.exists(WELCOME_BANNER_PATH) and os.path.getsize(WELCOME_BANNER_PATH) > 0))
-    img_badge = "🟢 Aktif (Menggunakan Gambar Banner)" if has_img else "⚪ Tidak Ada Gambar (Hanya Teks)"
+    has_vid = bool(cur_video or (os.path.exists(WELCOME_VIDEO_PATH) and os.path.getsize(WELCOME_VIDEO_PATH) > 0))
+    if has_vid:
+        media_badge = "🎬 Aktif (Menggunakan Video)"
+    elif has_img:
+        media_badge = "🟢 Aktif (Menggunakan Gambar Banner)"
+    else:
+        media_badge = "⚪ Tidak Ada Media (Hanya Teks)"
 
     await state.set_state(WelcomeEditFSM.waiting_text)
     await state.update_data(wel_prompt_mid=call.message.message_id)
@@ -2233,17 +2249,18 @@ async def cb_adm_edit_welcome_unified(call: CallbackQuery, state: FSMContext):
         "━━━━━━━━━━━━━━━━━━━━━━\n"
         "Silakan kirimkan salah satu dari berikut ini:\n"
         "1️⃣ <b>Kirim Gambar/Foto + Caption</b> (untuk memasang Banner Gambar sekaligus mengubah Teks Welcome).\n"
-        "2️⃣ <b>Kirim Gambar/Foto Saja</b> (untuk memasang Banner Gambar tanpa mengubah teks saat ini).\n"
-        "3️⃣ <b>Kirim Teks Saja</b> (untuk mengubah Teks Welcome saja).\n\n"
+        "2️⃣ <b>Kirim Video + Caption</b> (untuk memasang Video Welcome sekaligus mengubah Teks Welcome).\n"
+        "3️⃣ <b>Kirim Gambar/Video Saja</b> (untuk memasang media tanpa mengubah teks saat ini).\n"
+        "4️⃣ <b>Kirim Teks Saja</b> (untuk mengubah Teks Welcome saja).\n\n"
         "📌 <b>Placeholder Otomatis:</b> <code>{name}</code>, <code>{id}</code>, <code>{used}/{max}</code>\n"
-        f"🖼 <b>Status Gambar Banner:</b> <code>{img_badge}</code>\n\n"
+        f"🎨 <b>Status Media Welcome:</b> <code>{media_badge}</code>\n\n"
         "📋 <b>Teks Welcome Saat Ini:</b>\n"
         f"<code>{html.escape(cur_wel) if cur_wel else 'Selamat datang di Layanan Manajemen Akun VPN Otomatis.'}</code>"
     )
     btns = []
-    if has_img:
-        btns.append([InlineKeyboardButton(text="🖼 Hapus Gambar Banner (Gunakan Teks Saja)", callback_data="adm_del_welcome_img")])
-    btns.append([InlineKeyboardButton(text="🔄 Reset Teks & Gambar ke Default", callback_data="adm_reset_welcome_default")])
+    if has_img or has_vid:
+        btns.append([InlineKeyboardButton(text="🗑 Hapus Media Welcome (Gunakan Teks Saja)", callback_data="adm_del_welcome_img")])
+    btns.append([InlineKeyboardButton(text="🔄 Reset Teks & Media ke Default", callback_data="adm_reset_welcome_default")])
     btns.append([InlineKeyboardButton(text="⬅️ Batal / Kembali ke Panel Admin", callback_data="admin_panel")])
 
     await _safe_edit(call, text, reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
@@ -2255,13 +2272,11 @@ async def cb_adm_del_welcome_img(call: CallbackQuery, state: FSMContext):
     if not await _guard_admin(call):
         return
     await set_setting("welcome_photo_id", "")
-    try:
-        if os.path.exists(WELCOME_BANNER_PATH):
-            os.remove(WELCOME_BANNER_PATH)
-    except Exception:
-        pass
+    await set_setting("welcome_video_id", "")
+    _rm_quiet(WELCOME_BANNER_PATH)
+    _rm_quiet(WELCOME_VIDEO_PATH)
     await generate_portable_backup_sh()
-    await call.answer("🖼 Gambar Banner Welcome berhasil dihapus!", show_alert=True)
+    await call.answer("🗑 Media Welcome berhasil dihapus!", show_alert=True)
     await cb_adm_edit_welcome_unified(call, state)
 
 @router.callback_query(F.data == "adm_reset_welcome_default", StateFilter("*"))
@@ -2272,11 +2287,9 @@ async def cb_adm_reset_welcome_default(call: CallbackQuery, state: FSMContext):
     for k in ("welcome_text", "welcome_message", "welcome_msg"):
         await set_setting(k, default_txt)
     await set_setting("welcome_photo_id", "")
-    try:
-        if os.path.exists(WELCOME_BANNER_PATH):
-            os.remove(WELCOME_BANNER_PATH)
-    except Exception:
-        pass
+    await set_setting("welcome_video_id", "")
+    _rm_quiet(WELCOME_BANNER_PATH)
+    _rm_quiet(WELCOME_VIDEO_PATH)
     await generate_portable_backup_sh()
     await state.clear()
     await call.answer("✅ Welcome berhasil di-reset ke default!", show_alert=True)
@@ -2299,18 +2312,34 @@ async def fsm_adm_save_welcome_unified(message: Message, state: FSMContext):
     data_st = await state.get_data()
     prompt_mid = data_st.get("wel_prompt_mid")
 
-    photo_updated = False
+    media_updated = False
+    media_label = ""
     text_updated = False
     new_wel = ""
 
     if message.photo:
         best_photo = message.photo[-1]
         await set_setting("welcome_photo_id", best_photo.file_id)
+        await set_setting("welcome_video_id", "")
+        _rm_quiet(WELCOME_VIDEO_PATH)
         try:
             await message.bot.download(best_photo, destination=WELCOME_BANNER_PATH)
         except Exception:
             pass
-        photo_updated = True
+        media_updated, media_label = True, "🖼 <b>Gambar Banner Welcome:</b>"
+        if message.caption or message.html_text:
+            new_wel = (message.html_text or message.caption or "").strip()
+            text_updated = bool(new_wel)
+    elif message.video or message.animation:
+        media_obj = message.video or message.animation
+        await set_setting("welcome_video_id", media_obj.file_id)
+        await set_setting("welcome_photo_id", "")
+        _rm_quiet(WELCOME_BANNER_PATH)
+        try:
+            await message.bot.download(media_obj, destination=WELCOME_VIDEO_PATH)
+        except Exception:
+            pass
+        media_updated, media_label = True, "🎬 <b>Video Welcome:</b>"
         if message.caption or message.html_text:
             new_wel = (message.html_text or message.caption or "").strip()
             text_updated = bool(new_wel)
@@ -2323,8 +2352,8 @@ async def fsm_adm_save_welcome_unified(message: Message, state: FSMContext):
     except Exception:
         pass
 
-    if not photo_updated and not text_updated:
-        await message.answer("❌ Kirimkan teks atau gambar/foto untuk mengubah tampilan Welcome.")
+    if not media_updated and not text_updated:
+        await message.answer("❌ Kirimkan teks, gambar/foto, atau video untuk mengubah tampilan Welcome.")
         return
 
     if text_updated:
@@ -2336,8 +2365,8 @@ async def fsm_adm_save_welcome_unified(message: Message, state: FSMContext):
 
     cur_wel_saved = (await get_setting("welcome_text")) or ""
     status_lines = []
-    if photo_updated:
-        status_lines.append("🖼 <b>Gambar Banner Welcome:</b> <code>Berhasil Dipasang!</code>")
+    if media_updated:
+        status_lines.append(f"{media_label} <code>Berhasil Dipasang!</code>")
     if text_updated:
         status_lines.append("📝 <b>Teks Sambutan Welcome:</b> <code>Berhasil Diperbarui!</code>")
 
