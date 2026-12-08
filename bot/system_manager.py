@@ -1387,18 +1387,16 @@ async def send_account_topic_notification(
         srv = await get_server_by_id(server_id)
         s_dom = srv["domain"] if srv else DOMAIN
 
-        uid_s = str(tg_id)
-        masked_uid = uid_s[:4] + "****" + uid_s[-2:] if len(uid_s) > 6 else uid_s
         masked_uname = (username[:4] + "***") if len(username) > 4 else (username[:2] + "***")
-        # @username Telegram (kolom users.username)
+        # Baris Pengguna: cukup tag @username (klikable), tanpa nama/profil.
+        # Bila user tak punya @username, pakai text-mention agar tetap bisa
+        # di-tag tanpa menampilkan nama profilnya.
         tg_uname_raw = await get_user_tg_username(tg_id)
         tg_uname = ("@" + tg_uname_raw.lstrip("@")) if tg_uname_raw else ""
-        # Baris Pengguna: @username saja (klikable). Fallback ke nama bila
-        # user tak punya @username. (tg://user?id= tak bekerja di <a href>)
         if tg_uname:
             user_disp = f'<a href="https://t.me/{tg_uname.lstrip("@")}">{html.escape(tg_uname)}</a>'
         else:
-            user_disp = html.escape(full_name or f"User {masked_uid}")
+            user_disp = f'<a href="tg://user?id={int(tg_id)}">👤 Pengguna</a>'
         kat_badge = "🔑 AKUN REGULER"
         proto_map = {
             "ssh": "SSH & Dropbear (WS/TLS)",
