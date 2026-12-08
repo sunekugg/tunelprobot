@@ -891,7 +891,7 @@ async def cb_ext_bug_start(call: CallbackQuery, state: FSMContext):
     await state.clear()
     await state.set_state(ExternalBugFSM.waiting_link)
     text = (
-        "🛠 <b>Inject Bug &amp; Convert Clash (Config Luar)</b>\n"
+        "🛠 <b>Sub Convert</b>\n"
         "━━━━━━━━━━━━━━━━━━━━━━\n"
         "Anda dapat menggunakan daftar <b>Preset Bug</b> di bot ini untuk meng-inject akun <b>VMess, VLESS, atau Trojan</b> milik Anda sendiri (dari luar bot).\n\n"
         "🔒 <b>Jaminan Privasi:</b>\n"
