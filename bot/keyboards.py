@@ -1,3 +1,4 @@
+from aiogram.enums import ButtonStyle
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 def main_menu_kb(is_admin: bool = False) -> InlineKeyboardMarkup:
@@ -25,7 +26,7 @@ def admin_menu_kb(bot_enabled: bool = True) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="💾 Auto Backup & Restore (.sh)", callback_data="adm_backup"), InlineKeyboardButton(text="📊 Statistik, SSL & Service", callback_data="adm_stats")],
         [InlineKeyboardButton(text="🌐 SlowDNS & UDP-Custom & UDPGW", callback_data="adm_slowdns_udp")],
         [InlineKeyboardButton(text="📢 Broadcast", callback_data="adm_broadcast"), InlineKeyboardButton(text="📜 Log Aktivitas", callback_data="adm_logs")],
-        [InlineKeyboardButton(text="⬅️ Kembali ke Menu User", callback_data="menu_main")]
+        [InlineKeyboardButton(text="⬅️ Kembali ke Menu User", callback_data="menu_main", style=ButtonStyle.PRIMARY)]
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
