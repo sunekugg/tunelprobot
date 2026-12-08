@@ -16,7 +16,7 @@ ALLOWED_TAGS = {
 _TAG_RE = re.compile(r"<(/?)([a-zA-Z][a-zA-Z0-9-]*)((?:\"[^\"]*\"|[^<>])*)>")
 _AMP_RE = re.compile(r"&(?!(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]{1,31});)")
 _LINK_RE = re.compile(r"^\s*href\s*=\s*\"(?:https?://|tg://|mailto:)", re.I)
-_QUOTE_LINE_RE = re.compile(r"^[ \t]*>[ \t]?(.*)$")
+_QUOTE_LINE_RE = re.compile(r"^[ \t]*(?:>|&gt;)[ \t]?(.*)$")
 
 
 def _md_blockquote(text: str) -> str:

@@ -1394,7 +1394,13 @@ async def cb_adm_set_key(call: CallbackQuery, state: FSMContext):
 async def fsm_adm_setting_val(message: Message, state: FSMContext):
     data = await state.get_data()
     await state.clear()
-    key, val = data["key"], (message.text or "").strip()
+    key = data["key"]
+    if key.startswith("welcome"):
+        # pakai html_text agar format Telegram (termasuk kutip/blockquote,
+        # bold, italic) tidak hilang saat disimpan
+        val = (message.html_text or message.text or "").strip()
+    else:
+        val = (message.text or "").strip()
     if key == "ssh_banner":
         update_ssh_banner(val)
         sync_res = await sync_banner_all_servers()
