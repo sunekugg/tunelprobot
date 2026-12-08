@@ -2417,8 +2417,10 @@ async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bo
         wel_body = "Selamat datang di <b>Layanan Manajemen Akun VPN Otomatis</b>."
 
     status_box = (
+        "<blockquote>"
         f"📊 <b>Batas Buat Akun:</b> <code>{quota_line_str}</code>\n"
         f"⏳ <b>Masa Aktif Akun:</b> <code>{dur_str}</code> | <b>Limit IP:</b> <code>{lim_str}</code>"
+        "</blockquote>"
     )
 
     text = (
