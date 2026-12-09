@@ -1535,7 +1535,7 @@ async def cb_adm_settings(call: CallbackQuery):
         [InlineKeyboardButton(text="📊 Kuota BW Default (GB)", callback_data="adm_set_key:default_quota_gb"), InlineKeyboardButton(text="⚡ Speed Default (Mbps)", callback_data="adm_set_key:default_speed_mbps")],
         [InlineKeyboardButton(text="🔢 Limit IP Global", callback_data="adm_set_glim"), InlineKeyboardButton(text="🚦 Sanksi Limit IP", callback_data="adm_ip_sanction")],
         [InlineKeyboardButton(text="🖼 Banner SSH (Auto-Sync)", callback_data="adm_set_key:ssh_banner")],
-        [InlineKeyboardButton(text="🔔 Notifikasi Grup Topic (ON/OFF)", callback_data="adm_topic_notif")],
+        [InlineKeyboardButton(text="📣 Target Notifikasi", callback_data="adm_alert_target"), InlineKeyboardButton(text="🔔 Notifikasi Grup Topic (ON/OFF)", callback_data="adm_topic_notif")],
         [InlineKeyboardButton(text="📡 Notif Login & Report Online", callback_data="adm_login_notif")],
         [InlineKeyboardButton(text="🎯 Preset Bug ISP", callback_data="adm_bug_presets"), InlineKeyboardButton(text="👋 Welcome (Teks/Foto/Video)", callback_data="adm_welcome")],
         [InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin_panel")]
@@ -1558,6 +1558,51 @@ async def cb_set_glim_val(call: CallbackQuery, state: FSMContext):
         return
     await set_setting("global_limit_ip", val)
     await cb_adm_settings(call)
+
+@router.callback_query(F.data == "adm_alert_target")
+async def cb_adm_alert_target(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    await _render_alert_target(call)
+    await call.answer()
+
+
+async def _render_alert_target(call: CallbackQuery):
+    cur = (await get_setting("alert_target") or "admin").strip().lower()
+    grp = (await get_setting("notif_group_id") or "-").strip() or "-"
+    top = (await get_setting("notif_topic_id") or "-").strip() or "-"
+    mark = lambda v: "✅ " if cur == v else ""
+    text = (
+        "📣 <b>Target Notifikasi Sistem</b>\n\n"
+        "Berlaku untuk: Account Expired dan salinan notifikasi Multi Login.\n\n"
+        f"• <b>Tujuan:</b> <code>{'Grup / Topic' if cur == 'topic' else 'DM Admin'}</code>\n"
+        f"• <b>ID Grup:</b> <code>{html.escape(grp)}</code>\n"
+        f"• <b>ID Topic:</b> <code>{html.escape(top)}</code>\n\n"
+        "<i>Pilih tujuan pengiriman:</i>"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=mark("admin") + "👤 DM Admin", callback_data="adm_alert_set:admin")],
+        [InlineKeyboardButton(text=mark("topic") + "👥 Grup / Topic", callback_data="adm_alert_set:topic")],
+        [InlineKeyboardButton(text="✏️ Input ID Grup", callback_data="adm_set_key:notif_group_id")],
+        [InlineKeyboardButton(text="✏️ Input ID Topic", callback_data="adm_set_key:notif_topic_id")],
+        [InlineKeyboardButton(text="⬅️ Kembali", callback_data="adm_settings")],
+    ])
+    await _safe_edit(call, text, reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("adm_alert_set:"))
+async def cb_adm_alert_set(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    val = call.data.split(":", 1)[1]
+    if val not in ("admin", "topic"):
+        await call.answer("Nilai tidak dikenal", show_alert=True)
+        return
+    await set_setting("alert_target", val)
+    await generate_portable_backup_sh()
+    await _render_alert_target(call)
+    await call.answer("✅ Target notifikasi diperbarui")
+
 
 @router.callback_query(F.data == "adm_ip_sanction")
 async def cb_adm_ip_sanction(call: CallbackQuery):

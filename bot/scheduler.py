@@ -15,7 +15,7 @@ import html
 import aiosqlite
 from aiogram import Bot
 from aiogram.types import BotCommand, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, LinkPreviewOptions
-from .config import DB_PATH, ADMIN_ID, now_wib
+from .config import DB_PATH, ADMIN_ID, now_wib, DOMAIN
 from .db import (
     get_setting, get_servers_with_usage, add_log, get_server_by_id
 )
@@ -71,6 +71,66 @@ async def _periodic_auto_heal_loop(bot: Bot):
 IPLIMIT_PREFIX = "IPLIMIT:"
 # Jumlah cek berturut-turut yang harus melebihi limit sebelum dikunci (×60s).
 IP_GUARD_STRIKES = 1
+# Hapus akun expired dari server+DB (False = hanya kunci & beri tahu sekali).
+AUTO_DELETE = os.environ.get("EXPIRED_AUTO_DELETE", "1").lower() not in ("0", "false", "no")
+
+EXPIRED_TITLES = {
+    "ssh": "SSH/Dropbear/OpenVPN Account Expired",
+    "vless": "VLESS Account Expired",
+    "vmess": "VMess Account Expired",
+    "trojan": "Trojan Account Expired",
+    "zivpn": "ZiVPN Account Expired",
+}
+
+
+async def _domain_name() -> str:
+    """/etc/xray/domain kalau ada, kalau tidak pakai DOMAIN dari config bot."""
+    try:
+        with open("/etc/xray/domain") as f:
+            d = f.read().strip()
+            if d:
+                return d
+    except Exception:
+        pass
+    return (DOMAIN or "").strip() or "-"
+
+
+def _split_pre_block(text: str, limit: int = 3000) -> list[str]:
+    """Pecah isi <pre> per baris agar tiap pesan < 4096 karakter."""
+    out, cur = [], []
+    for line in text.splitlines():
+        if sum(len(x) + 1 for x in cur) + len(line) + 1 > limit and cur:
+            out.append("\n".join(cur))
+            cur = []
+        cur.append(line)
+    if cur:
+        out.append("\n".join(cur))
+    return out or [""]
+
+
+async def send_expired_report(bot: Bot, by_type: dict[str, list[tuple[str, str]]]) -> None:
+    """Kirim rekap akun yang baru kedaluwarsa (satu pesan per tipe akun)."""
+    if not by_type:
+        return
+    from .login_notifier import send_alert
+    domain = await _domain_name()
+    try:
+        isp = await get_server_isp() or "-"
+    except Exception:
+        isp = "-"
+    head = f"<pre>DOMAIN : {html.escape(domain)}\nISP    : {html.escape(isp)}</pre>"
+    for atype, rows in by_type.items():
+        rows = sorted(rows)
+        width = max((len(u) for u, _ in rows), default=0)
+        body = "\n".join(f"{html.escape(u).ljust(width)} | {html.escape(d)}" for u, d in rows)
+        blocks = _split_pre_block(body)
+        total = len(rows)
+        for i, block in enumerate(blocks):
+            text = (f"{head}\n<blockquote>{html.escape(EXPIRED_TITLES.get(atype, atype.upper() + ' Account Expired'))}</blockquote>"
+                    f"\n<pre>{block}</pre>")
+            if i == len(blocks) - 1:
+                text += f"\n\n<b>Total : {total}</b>"
+            await send_alert(bot, text)
 # Jeda verifikasi setelah user Xray/zivpn dicabut: kalau masih online, service direstart.
 KICK_VERIFY_DELAY = 10
 _over_score: dict[int, int] = {}
@@ -124,7 +184,7 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
     return "\n".join(lines)
 
 
-async def _send_lock_notice(bot, acc_id, chat_id, base_text: str):
+async def _send_lock_notice(bot, acc_id, chat_id, base_text: str) -> str:
     """Kirim notif multi-login; simpan agar blok Lock/Open bisa dilengkapi."""
     lock_hm = now_wib().strftime("%H:%M:%S")
     text = f"{base_text}\n\n<blockquote>Lock - {lock_hm}</blockquote>"
@@ -134,8 +194,9 @@ async def _send_lock_notice(bot, acc_id, chat_id, base_text: str):
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
         _lock_msgs[acc_id] = (chat_id, msg.message_id, base_text, lock_hm)
+        return text
     except Exception:
-        pass
+        return ""
 
 
 async def _append_open_line(bot, acc_id):
@@ -320,7 +381,11 @@ async def enforce_ip_limits(bot: Bot) -> None:
             await _kick_xray(uname)
         try:
             _text = await _multi_login_report(acc_type, uname, sid, ssh_map, xray_api)
-            await _send_lock_notice(bot, acc_id, tg_id, _text)
+            _full = await _send_lock_notice(bot, acc_id, tg_id, _text)
+            # Salinan ke grup/topic bila target notifikasi diarahkan ke topic.
+            if _full and (await get_setting("alert_target") or "admin").strip().lower() == "topic":
+                from .login_notifier import send_alert
+                await send_alert(bot, _full)
         except Exception:
             pass
 
@@ -382,6 +447,7 @@ async def scheduler_loop(bot: Bot):
             expired_ids: list[int] = []
             affected_xray_srvs: set[int] = set()
             backup_needed = False
+            expired_report: dict[str, list[tuple[str, str]]] = {}
 
             # 2. Periksa Akun Expired, Buka Kunci Otomatis & Cek Kuota GB
             for acc in all_accounts:
@@ -409,7 +475,36 @@ async def scheduler_loop(bot: Bot):
                         except Exception:
                             continue
                     if exp_dt and now_dt >= exp_dt:
+                        if not AUTO_DELETE:
+                            # Kebijakan: hanya kunci + beri tahu sekali (tak hapus).
+                            if is_locked == 1 and locked_until == "EXPIRED":
+                                continue
+                            async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+                                await db.execute(
+                                    "UPDATE accounts SET is_locked = 1, locked_until = 'EXPIRED' WHERE id = ?",
+                                    (aid,),
+                                )
+                                await db.commit()
+                            if atype == "ssh":
+                                await lock_ssh_on_server(sid, uname, lock=True)
+                            elif atype == "zivpn":
+                                await remove_zivpn_on_server(sid, secret)
+                            else:
+                                affected_xray_srvs.add(sid)
+                            expired_report.setdefault(atype, []).append((uname, exp_dt.strftime("%Y-%m-%d")))
+                            try:
+                                if (await get_setting("notif_expired_user")) == "1":
+                                    await bot.send_message(
+                                        chat_id=uid,
+                                        text=(f"⏰ <b>Akun Expired</b>\n\nAkun <code>{html.escape(uname)}</code> "
+                                              "sudah kedaluwarsa dan dikunci."),
+                                        reply_markup=kb_start_btn,
+                                    )
+                            except Exception:
+                                pass
+                            continue
                         expired_ids.append(aid)
+                        expired_report.setdefault(atype, []).append((uname, exp_dt.strftime("%Y-%m-%d")))
                         if atype == "ssh":
                             await delete_ssh_on_server(sid, uname)
                         elif atype == "zivpn":
@@ -466,6 +561,9 @@ async def scheduler_loop(bot: Bot):
 
                 # (Buka-kunci otomatis hukuman multi-login dihapus — fitur multi-login
                 # sudah dihapus. Kuota tetap dikunci 'QUOTA_EXCEEDED' sampai admin reset.)
+
+            if expired_report:
+                await send_expired_report(bot, expired_report)
 
             if expired_ids:
                 async with aiosqlite.connect(DB_PATH, timeout=15) as db:

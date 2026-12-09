@@ -13,6 +13,7 @@ import asyncio
 import aiosqlite
 from datetime import datetime
 from aiogram import Bot
+from aiogram.types import LinkPreviewOptions
 
 from .config import DB_PATH, DOMAIN, now_wib
 from .db import get_setting, get_servers_with_usage
@@ -20,6 +21,35 @@ from .system_manager import (
     get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_haproxy_client_ips,
     _CLUSTER_ONLINE_CACHE,
 )
+async def send_alert(bot: Bot, text: str) -> None:
+    """Kirim notifikasi sistem ke target yang dipilih admin (DM admin / grup topic).
+
+    Setting `alert_target`: "admin" (default) atau "topic". Dipakai notifikasi
+    Account Expired dan salinan multi-login.
+    """
+    target = (await get_setting("alert_target") or "admin").strip().lower()
+    if target == "topic":
+        grp = (await get_setting("notif_group_id") or "").strip()
+        top = (await get_setting("notif_topic_id") or "0").strip()
+        if grp:
+            try:
+                chat_id = int(grp) if grp.lstrip("-").isdigit() else grp
+                kwargs = {"chat_id": chat_id, "text": text,
+                          "link_preview_options": LinkPreviewOptions(is_disabled=True)}
+                if top.isdigit() and int(top) > 0:
+                    kwargs["message_thread_id"] = int(top)
+                await bot.send_message(**kwargs)
+                return
+            except Exception as e:
+                print(f"[ALERT TOPIC ERROR] {e}")
+    try:
+        from .config import ADMIN_ID
+        await bot.send_message(chat_id=ADMIN_ID, text=text,
+                               link_preview_options=LinkPreviewOptions(is_disabled=True))
+    except Exception as e:
+        print(f"[ALERT ADMIN ERROR] {e}")
+
+
 async def _send_to_topic(bot: Bot, text: str) -> None:
     """Kirim teks ke topic grup log (jika diaktifkan)."""
     try:
