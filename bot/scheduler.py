@@ -95,7 +95,7 @@ def _pid_start_ts(pid: int) -> float | None:
 
 async def _multi_login_report(acc_type: str, uname: str, sid: int,
                               ssh_map: dict, xray_api: dict) -> str:
-    """Notifikasi multi-login: DOMAIN/ISP, daftar waktu+IP, lalu Lock/Open."""
+    """Notif multi-login (HTML): <pre>DOMAIN/ISP</pre>, blockquote judul, daftar jam+IP."""
     srv = await get_server_by_id(sid)
     domain = (srv or {}).get("domain") or DOMAIN
     rows: list[tuple[float, str]] = []
@@ -116,22 +116,26 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
             _, isp = await get_isp_info()
         except Exception:
             isp = ""
+    head = f"<pre>DOMAIN : {html.escape(domain)}\nISP    : {html.escape(isp or '-')}</pre>"
     lines = [
-        f"DOMAIN : {domain}",
-        f"ISP    : {isp or '-'}",
-        f"Multi Login {acc_type.upper()}",
-        f"✓ {uname}",
+        head,
+        f"<blockquote>Multi Login {html.escape(acc_type.upper())}</blockquote>",
+        "",
+        f"✓ {html.escape(uname)}",
     ]
     for ts, ip in rows:
-        lines.append(f"{_fmt_clock(ts)} {ip}")
+        safe_ip = html.escape(ip)
+        lines.append(f'{_fmt_clock(ts)} <a href="https://ipinfo.io/{safe_ip}">{safe_ip}</a>')
     return "\n".join(lines)
 
 
-async def _send_lock_notice(bot, acc_id, chat_id, text):
-    """Kirim notif multi-login, simpan id pesan agar bisa ditambah 'Open -'."""
+async def _send_lock_notice(bot, acc_id, chat_id, base_text: str):
+    """Kirim notif multi-login; simpan agar blok Lock/Open bisa dilengkapi."""
+    lock_hm = now_wib().strftime("%H:%M:%S")
+    text = f"{base_text}\n\n<blockquote>Lock - {lock_hm}</blockquote>"
     try:
         msg = await bot.send_message(chat_id=chat_id, text=text)
-        _lock_msgs[acc_id] = (chat_id, msg.message_id, text)
+        _lock_msgs[acc_id] = (chat_id, msg.message_id, base_text, lock_hm)
     except Exception:
         pass
 
@@ -140,13 +144,14 @@ async def _append_open_line(bot, acc_id):
     ref = _lock_msgs.pop(acc_id, None)
     if not ref:
         return
-    chat_id, msg_id, text = ref
-    new_text = f"{text}\nOpen - {now_wib().strftime('%H:%M:%S')}"
+    chat_id, msg_id, base_text, lock_hm = ref
+    open_hm = now_wib().strftime("%H:%M:%S")
+    new_text = f"{base_text}\n\n<blockquote>Lock - {lock_hm}\nOpen - {open_hm}</blockquote>"
     try:
         await bot.edit_message_text(chat_id=chat_id, message_id=msg_id, text=new_text)
     except Exception:
         try:
-            await bot.send_message(chat_id=chat_id, text=f"Open - {now_wib().strftime('%H:%M:%S')}")
+            await bot.send_message(chat_id=chat_id, text=f"Open - {open_hm}")
         except Exception:
             pass
 
@@ -315,13 +320,7 @@ async def enforce_ip_limits(bot: Bot) -> None:
             await _kick_xray(uname)
         try:
             _text = await _multi_login_report(acc_type, uname, sid, ssh_map, xray_api)
-            _text += f"\nLock - {now_wib().strftime('%H:%M:%S')}"
             await _send_lock_notice(bot, acc_id, tg_id, _text)
-            if ADMIN_ID and ADMIN_ID != tg_id:
-                try:
-                    await bot.send_message(chat_id=ADMIN_ID, text=_text)
-                except Exception:
-                    pass
         except Exception:
             pass
 

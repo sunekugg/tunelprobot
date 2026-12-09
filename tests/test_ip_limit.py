@@ -115,8 +115,9 @@ async def main():
     assert ("ssh_lock", "t-ssh", True) in calls
     assert row("t-vless")[0] == 1, row("t-vless")
     assert ("xray_sync", 1) in calls
-    assert sum("Multi Login" in m[1] for m in bot.msgs) >= 2, bot.msgs
-    assert sum("Lock - " in m[1] for m in bot.msgs) >= 2, bot.msgs
+    assert sum("Multi Login" in m[1] for m in bot.msgs) == 2, bot.msgs  # hanya ke user
+    assert sum("Lock - " in m[1] for m in bot.msgs) == 2, bot.msgs
+    assert all("<blockquote>" in m[1] for m in bot.msgs if "Multi Login" in m[1])
 
     # uji flapping: over, under, over, over, over -> skor 3 -> terkunci
     import bot.scheduler as _s
