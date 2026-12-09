@@ -90,3 +90,10 @@ class BugCheckerFSM(StatesGroup):
 
 class SelfManagePassFSM(StatesGroup):
     waiting_pass = State()
+
+class SelfLimitFSM(StatesGroup):
+    value = State()
+
+
+class SelfExtendFSM(StatesGroup):
+    value = State()

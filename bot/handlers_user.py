@@ -1317,7 +1317,7 @@ async def cb_user_wildcard_list(call: CallbackQuery):
 
 # === HANDLER FITUR KOMUNITAS: KELOLA MANDIRI & CEK BUG ISP ===
 import time
-from .states import BugCheckerFSM, SelfManagePassFSM
+from .states import BugCheckerFSM, SelfManagePassFSM, SelfLimitFSM, SelfExtendFSM
 from .system_manager import (
     kick_user_sessions_on_server, check_bug_host_isp, delete_ssh_on_server,
     lock_ssh_on_server, format_bytes_human
@@ -1480,6 +1480,11 @@ async def cb_usr_manage(call: CallbackQuery, state: FSMContext):
         row_2.insert(0, InlineKeyboardButton(text="⚡ Tukar Protokol", callback_data=f"usr_act_proto:{acc_id}"))
     btns.append(row_2)
 
+    if await is_user_admin(call.from_user.id):
+        btns.append([
+            InlineKeyboardButton(text="🔢 Ubah Limit IP", callback_data=f"usr_act_limit:{acc_id}"),
+            InlineKeyboardButton(text="⏳ Perpanjang Akun", callback_data=f"usr_act_extend:{acc_id}"),
+        ])
     row_3 = [InlineKeyboardButton(text="📄 Lihat Config", callback_data=f"view_acc:{acc_id}")]
     if acc_type in ("vless", "vmess", "trojan"):
         row_3.append(InlineKeyboardButton(text="🎯 Inject Bug / Clash", callback_data=f"bug_menu:{acc_id}"))
@@ -1488,6 +1493,147 @@ async def cb_usr_manage(call: CallbackQuery, state: FSMContext):
 
     await _safe_edit(call, text, reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
     await call.answer()
+
+@router.callback_query(F.data.startswith("usr_act_limit:"))
+async def cb_usr_act_limit(call: CallbackQuery, state: FSMContext):
+    """Admin (termasuk admin terbatas) ubah limit IP akun miliknya."""
+    if not await is_user_admin(call.from_user.id):
+        await call.answer("⛔ Khusus Administrator!", show_alert=True)
+        return
+    acc_id = int(call.data.split(":", 1)[1])
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute(
+            "SELECT username, limit_ip FROM accounts WHERE id = ? AND tg_id = ?",
+            (acc_id, call.from_user.id),
+        ) as cur:
+            row = await cur.fetchone()
+    if not row:
+        await call.answer("Akun tidak ditemukan.", show_alert=True)
+        return
+    uname, cur_lim = row
+    cur_lim = int(cur_lim or 0)
+    lim_lbl = "Unlimited" if cur_lim == 0 else (f"{cur_lim} IP" if cur_lim > 0 else "ikut global")
+    await state.set_state(SelfLimitFSM.value)
+    await state.update_data(acc_id=acc_id, uname=uname)
+    await _safe_edit(
+        call,
+        f"🔢 <b>Ubah Limit IP — {html.escape(uname)}</b>\n\n"
+        f"Limit saat ini: <code>{lim_lbl}</code>\n\n"
+        "Kirim angka <code>1</code>–<code>100</code>, atau <code>0</code> untuk <b>Unlimited</b>:",
+        reply_markup=cancel_kb(f"usr_manage:{acc_id}"),
+    )
+    await call.answer()
+
+
+@router.message(SelfLimitFSM.value)
+async def fsm_self_limit_ip(message: Message, state: FSMContext):
+    if not await is_user_admin(message.from_user.id):
+        await state.clear()
+        return
+    txt = (message.text or "").strip()
+    if not txt.isdigit() or int(txt) > 100:
+        await message.answer("❌ Masukkan angka 0-100 (0 = Unlimited):", reply_markup=cancel_kb())
+        return
+    data = await state.get_data()
+    await state.clear()
+    acc_id = int(data.get("acc_id", 0))
+    uname = data.get("uname", "-")
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        await db.execute(
+            "UPDATE accounts SET limit_ip = ?, is_locked = 0, locked_until = '' WHERE id = ? AND tg_id = ?",
+            (int(txt), acc_id, message.from_user.id),
+        )
+        await db.commit()
+    await generate_portable_backup_sh()
+    lbl = "Unlimited" if int(txt) == 0 else f"{txt} IP"
+    await message.answer(
+        f"✅ Limit IP <code>{html.escape(str(uname))}</code> diubah ke <b>{lbl}</b>.\n"
+        "Kunci akibat limit IP sebelumnya ikut direset.",
+        reply_markup=await _menu_kb(message.from_user.id),
+    )
+
+
+@router.callback_query(F.data.startswith("usr_act_extend:"))
+async def cb_usr_act_extend(call: CallbackQuery, state: FSMContext):
+    """Admin (termasuk admin terbatas) perpanjang masa aktif akun miliknya."""
+    if not await is_user_admin(call.from_user.id):
+        await call.answer("⛔ Khusus Administrator!", show_alert=True)
+        return
+    acc_id = int(call.data.split(":", 1)[1])
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute(
+            "SELECT username, expired_at FROM accounts WHERE id = ? AND tg_id = ?",
+            (acc_id, call.from_user.id),
+        ) as cur:
+            row = await cur.fetchone()
+    if not row:
+        await call.answer("Akun tidak ditemukan.", show_alert=True)
+        return
+    uname, exp_at = row
+    await state.set_state(SelfExtendFSM.value)
+    await state.update_data(acc_id=acc_id, uname=uname)
+    await _safe_edit(
+        call,
+        f"⏳ <b>Perpanjang Akun — {html.escape(uname)}</b>\n\n"
+        f"Expired sekarang: <code>{html.escape(str(exp_at))}</code>\n\n"
+        "Kirim tambahan masa aktif: <code>1d</code>, <code>7d</code>, <code>30d</code>, "
+        "atau <code>unlimited</code>.\n"
+        "<i>Ditambahkan dari tanggal expired saat ini (atau dari sekarang bila sudah lewat).</i>",
+        reply_markup=cancel_kb(f"usr_manage:{acc_id}"),
+    )
+    await call.answer()
+
+
+@router.message(SelfExtendFSM.value)
+async def fsm_self_extend(message: Message, state: FSMContext):
+    if not await is_user_admin(message.from_user.id):
+        await state.clear()
+        return
+    val = (message.text or "").strip().lower()
+    data = await state.get_data()
+    await state.clear()
+    acc_id = int(data.get("acc_id", 0))
+    uname = data.get("uname", "-")
+
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute(
+            "SELECT expired_at FROM accounts WHERE id = ? AND tg_id = ?",
+            (acc_id, message.from_user.id),
+        ) as cur:
+            row = await cur.fetchone()
+        if not row:
+            await message.answer("❌ Akun tidak ditemukan.")
+            return
+        cur_exp = str(row[0] or "")
+        if val in ("0", "unlimited", "tanpa expired"):
+            new_exp, disp = "Unlimited", "Unlimited"
+        else:
+            td = parse_duration(val)
+            if not td:
+                await message.answer("❌ Durasi tidak valid. Contoh: <code>7d</code>, <code>30d</code>, <code>12h</code>.")
+                return
+            base = now_wib()
+            try:
+                cur_dt = datetime.datetime.strptime(cur_exp.replace("WIB", "").strip(), "%Y-%m-%d %H:%M:%S")
+                if cur_dt > base:
+                    base = cur_dt
+            except Exception:
+                pass
+            new_dt = base + td
+            new_exp, disp = new_dt.strftime("%Y-%m-%d %H:%M:%S"), new_dt.strftime("%Y-%m-%d %H:%M:%S")
+        await db.execute(
+            "UPDATE accounts SET expired_at = ?, is_locked = 0, locked_until = '' WHERE id = ? AND tg_id = ?",
+            (new_exp, acc_id, message.from_user.id),
+        )
+        await db.commit()
+    await generate_portable_backup_sh()
+    await add_log(message.from_user.id, "EXTEND_SELF", f"{uname} -> {disp}")
+    await message.answer(
+        f"✅ Akun <code>{html.escape(str(uname))}</code> diperpanjang.\n"
+        f"Expired baru: <code>{html.escape(disp)}</code>",
+        reply_markup=await _menu_kb(message.from_user.id),
+    )
+
 
 @router.callback_query(F.data.startswith("usr_act_kick:"))
 async def cb_usr_act_kick(call: CallbackQuery, state: FSMContext):
