@@ -722,7 +722,7 @@ async def cb_adm_online(call: CallbackQuery):
                 pid_str = ", ".join(f"<code>{pid}</code>" for pid, _ in sess)
                 ips = {ip for _, ip in sess if ip not in ("127.0.0.1", "::1")}
                 ip_str = f" | IP {', '.join(sorted(ips))}" if ips else ""
-                detail = f"PIN: {pid_str}{ip_str}"
+                detail = f"PID: {pid_str}{ip_str}"
             else:
                 detail = "Login: <b>0</b>"
             online = n_pid > 0
