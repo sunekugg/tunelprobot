@@ -41,7 +41,7 @@ from .system_manager import (
     add_zivpn_on_server, remove_zivpn_on_server,
     sync_xray_by_server, update_ssh_banner, sync_banner_all_servers,
     format_bytes_human, set_server_speed_limit, sync_ssh_bw_rules_on_server,
-    get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_last_seen, get_server_stats, check_service_status,
+    get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_sessions, get_server_stats, check_service_status,
     generate_portable_backup_sh, restore_from_sh_content, send_account_topic_notification
 )
 from .states import (
@@ -700,9 +700,9 @@ async def cb_adm_online(call: CallbackQuery):
         return
     ssh_map = get_ssh_active_sessions()
     xray_conn = get_xray_conn_counts(120)
-    # Xray: `accepted` tak muncul selama koneksi hidup, jadi pakai last-seen
-    # 10 menit agar user yang konek-tapi-idle tetap terhitung online.
-    xray_seen = get_xray_last_seen(600)
+    # Xray: `accepted` tak muncul selama koneksi hidup, jadi pakai sesi
+    # 10 menit terakhir (last-seen + jumlah koneksi/IP per akun).
+    xray_sess = get_xray_sessions(600)
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         async with db.execute("SELECT id, tg_id, acc_type, username, limit_ip, is_locked FROM accounts ORDER BY acc_type, username") as cur:
             rows = await cur.fetchall()
@@ -716,17 +716,26 @@ async def cb_adm_online(call: CallbackQuery):
         if acc_type == "ssh":
             sess = ssh_map.get(uname, [])
             n_pid = len(sess)
-            detail = f"Login: <b>{n_pid} PID</b>" if n_pid else "Login: <b>0</b>"
+            if n_pid:
+                pid_str = ", ".join(f"<code>{pid}</code>" for pid, _ in sess)
+                ips = {ip for _, ip in sess if ip not in ("127.0.0.1", "::1")}
+                ip_str = f" | IP {', '.join(sorted(ips))}" if ips else ""
+                detail = f"PIN: {pid_str}{ip_str}"
+            else:
+                detail = "Login: <b>0</b>"
             online = n_pid > 0
         else:
-            # Xray WS jalur ini tak membaca X-Real-IP (build v26.10.31) → tak ada
-            # Real IP. Online = ada request dalam 10 menit terakhir (last-seen),
-            # bukan cuma `accepted` di 2 menit terakhir.
-            age = xray_seen.get(uname)
-            online = age is not None or xray_conn.get(uname, 0) > 0
-            if age is not None:
-                ago = f"{age}s lalu" if age < 60 else f"{age // 60} mnt lalu"
-                detail = f"Login: <b>Online</b> (aktif {ago})"
+            s = xray_sess.get(uname)
+            online = s is not None or xray_conn.get(uname, 0) > 0
+            if s:
+                if s["ips"]:
+                    badge = f"{len(s['ips'])} IP"
+                elif s["conns"]:
+                    badge = f"{s['conns']} koneksi"
+                else:
+                    badge = "Online"
+                ago = f"{s['last']}s" if s["last"] < 60 else f"{s['last'] // 60} mnt"
+                detail = f"Login: <b>{badge}</b> | aktif {ago} lalu"
             elif online:
                 detail = "Login: <b>Online</b>"
             else:
@@ -735,11 +744,14 @@ async def cb_adm_online(call: CallbackQuery):
             online_count += 1
             lock_badge = " 🔒[TERKUNCI]" if is_locked else " 🟢[ONLINE]"
             tail = f" / {lim_str}" if acc_type == "ssh" else ""
+            if acc_type == "ssh" and len(sess) > 1:
+                tail += f" | {len(sess)} PID"
             lines.append(f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n  └ {lock_badge} | {detail}{tail}")
             btns.append([InlineKeyboardButton(text=f"⚙️ Kelola: {uname}", callback_data=f"adm_acc_detail:{acc_id}")])
 
     if online_count == 0:
         lines.append("<i>Tidak ada akun yang sedang online atau terkunci saat ini.</i>")
+    lines.append(f"\n<i>Total online: {online_count} akun</i>")
     btns.append([InlineKeyboardButton(text="🔄 Refresh", callback_data="adm_online"), InlineKeyboardButton(text="🔓 Unlock Semua", callback_data="adm_unlock_all")])
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin_panel")])
     await _safe_edit(call, "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))

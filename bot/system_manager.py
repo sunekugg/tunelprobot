@@ -2329,27 +2329,31 @@ def get_xray_conn_counts(window_seconds: int = 120) -> dict[str, int]:
     return counts
 
 
-def get_xray_last_seen(window_seconds: int = 600) -> dict[str, int]:
-    """{email: detik sejak request terakhir} dari access.log Xray.
+XRAY_INBOUND_PORTS = {"10001", "10002", "10003", "10004", "10005", "10006", "10007", "10008", "10009"}
 
-    `accepted` hanya tercatat saat koneksi baru dibuka, bukan selama koneksi
-    hidup — jadi user yang sedang konek tapi idle >2 menit hilang dari hitungan
-    get_xray_conn_counts(). Window default 10 menit + waktu relatif ini yang
-    dipakai panel User Online.
+
+def get_xray_sessions(window_seconds: int = 600) -> dict[str, dict]:
+    """{email: {"conns": int, "ips": set[str], "last": int}} untuk akun Xray.
+
+    IP asli klien tak terlihat: nginx di depan xray, jadi access.log selalu
+    `from 127.0.0.1:<port_nginx>`. Karena itu `conns` = jumlah koneksi yang
+    MASIH hidup, dihitung dengan join `ss` (peer port nginx) ↔ port di
+    access.log. `ips` hanya terisi kalau suatu saat xray menerima IP non-loopback.
     """
+    port_email: dict[str, str] = {}
+    ips: dict[str, set[str]] = {}
     seen: dict[str, int] = {}
     if not os.path.exists(XRAY_ACCESS_LOG):
-        return seen
+        return {}
     now = datetime.datetime.now()
     try:
         with open(XRAY_ACCESS_LOG, "rb") as f:
             f.seek(0, os.SEEK_END)
             fsize = f.tell()
-            # 2 MB terakhir: cukup untuk window 10 menit walau traffic padat.
             f.seek(max(0, fsize - 2_000_000), os.SEEK_SET)
             lines = f.read().decode("utf-8", errors="ignore").splitlines()
     except Exception:
-        return seen
+        return {}
     for line in lines:
         if "email:" not in line:
             continue
@@ -2364,11 +2368,41 @@ def get_xray_last_seen(window_seconds: int = 600) -> dict[str, int]:
         if age < 0 or age > window_seconds:
             continue
         m_email = re.search(r"email:\s*([a-zA-Z0-9_-]+)", line)
-        if m_email:
-            e = m_email.group(1)
-            if age < seen.get(e, 10**9):
-                seen[e] = age
-    return seen
+        if not m_email:
+            continue
+        e = m_email.group(1)
+        m_from = re.search(r"from\s+([0-9a-fA-F\.:]+):(\d+)", line)
+        if m_from:
+            port_email[m_from.group(2)] = e
+            ip = m_from.group(1).strip("[]")
+            if ip not in ("127.0.0.1", "::1", "0.0.0.0"):
+                ips.setdefault(e, set()).add(ip)
+        if age < seen.get(e, 10**9):
+            seen[e] = age
+
+    conns: dict[str, set[str]] = {}
+    try:
+        out = subprocess.check_output(["ss", "-tnp"], text=True, stderr=subprocess.DEVNULL, timeout=5)
+        for line in out.splitlines():
+            if "ESTAB" not in line:
+                continue
+            parts = line.split()
+            if len(parts) < 5:
+                continue
+            m_local = re.search(r":(\d+)$", parts[3])
+            m_peer = re.search(r":(\d+)$", parts[4])
+            if not m_local or not m_peer or m_local.group(1) not in XRAY_INBOUND_PORTS:
+                continue
+            e = port_email.get(m_peer.group(1))
+            if e:
+                conns.setdefault(e, set()).add(m_peer.group(1))
+    except Exception:
+        pass
+
+    return {
+        e: {"conns": len(conns.get(e, ())), "ips": ips.get(e, set()), "last": seen.get(e, 0)}
+        for e in seen
+    }
 
 
 def get_haproxy_client_ips(window_seconds: int = 120) -> dict[str, set[str]]:
