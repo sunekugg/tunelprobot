@@ -172,7 +172,9 @@ async def handle_with_first_chunk(cr, cw, first_chunk, ip):
     try:
         tr, tw = await asyncio.open_connection(TARGET_HOST, TARGET_PORT)
         dropbear_port = tw.get_extra_info("sockname")[1]
-        if first_chunk and ip and ip not in ("127.0.0.1", "::1"):
+        # Catat IP walau payload SSH datang belakangan (client sering mengirim
+        # header upgrade dan "SSH-..." pada paket terpisah).
+        if ip and ip not in ("127.0.0.1", "::1"):
             await _ipmap_add(dropbear_port, ip)
         if first_chunk:
             tw.write(first_chunk)
