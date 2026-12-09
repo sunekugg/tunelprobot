@@ -10,6 +10,7 @@ import asyncio
 import datetime
 import asyncio
 import base64
+import ipaddress
 import datetime
 import html
 import json
@@ -2342,6 +2343,22 @@ def get_xray_conn_counts(window_seconds: int = 120) -> dict[str, int]:
 XRAY_INBOUND_PORTS = {"10001", "10002", "10003", "10004", "10005", "10006", "10007", "10008", "10009"}
 
 
+def _ip_prefix(ip: str) -> str:
+    """Kunci identitas jaringan: IPv4 /16, IPv6 /64.
+
+    Operator seluler memberi IP baru tiap reconnect (mis. 140.213.0.130 →
+    140.213.20.109) — dihitung sebagai SATU perangkat supaya "1 HP" tidak
+    tampil 17 IP. Trade-off: dua user beda HP di prefix operator sama dihitung
+    satu; lebih baik kurang dari pada salah kunci akun.
+    """
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    bits = 16 if addr.version == 4 else 64
+    return str(ipaddress.ip_network(f"{ip}/{bits}", strict=False))
+
+
 def get_zivpn_online_ips() -> set[str]:
     """IP klien ZiVPN (UDP :5667) dari tabel conntrack.
 
@@ -2363,7 +2380,7 @@ def get_zivpn_online_ips() -> set[str]:
     return ips
 
 
-def get_xray_sessions(window_seconds: int = 600, ip_window_seconds: int = 120) -> dict[str, dict]:
+def get_xray_sessions(window_seconds: int = 600, ip_window_seconds: int | None = None) -> dict[str, dict]:
     """{email: {"conns": int, "ips": set[str], "last": int}} untuk akun Xray.
 
     IP asli klien tak terlihat: nginx di depan xray, jadi access.log selalu
@@ -2371,12 +2388,16 @@ def get_xray_sessions(window_seconds: int = 600, ip_window_seconds: int = 120) -
     MASIH hidup, dihitung dengan join `ss` (peer port nginx) ↔ port di
     access.log. `ips` hanya terisi kalau suatu saat xray menerima IP non-loopback.
 
-    `ips` dihitung hanya dari `ip_window_seconds` terakhir: IP seluler sering
-    berganti saat reconnect, window 10 menit membuat 1 HP tampak 5-13 IP.
-    Status online tetap pakai `window_seconds`.
+    `ips` dikelompokkan per prefix jaringan (IPv4 /16, IPv6 /64) supaya IP
+    seluler yang berganti tiap reconnect tetap dihitung 1 perangkat, dan
+    default jendelanya sama dengan `window_seconds` agar IP user yang sedang
+    idle tetap tampil.
     """
+    if ip_window_seconds is None:
+        ip_window_seconds = window_seconds
     port_email: dict[str, str] = {}
-    ips: dict[str, set[str]] = {}
+    # email -> {prefix_jaringan: (umur_detik, ip_terakhir)}
+    groups: dict[str, dict[str, tuple[int, str]]] = {}
     seen: dict[str, int] = {}
     if not os.path.exists(XRAY_ACCESS_LOG):
         return {}
@@ -2411,7 +2432,10 @@ def get_xray_sessions(window_seconds: int = 600, ip_window_seconds: int = 120) -
             port_email[m_from.group(2)] = e
             ip = m_from.group(1).strip("[]")
             if ip not in ("127.0.0.1", "::1", "0.0.0.0") and age <= ip_window_seconds:
-                ips.setdefault(e, set()).add(ip)
+                key = _ip_prefix(ip)
+                cur = groups.setdefault(e, {}).get(key)
+                if cur is None or age < cur[0]:
+                    groups[e][key] = (age, ip)
         if age < seen.get(e, 10**9):
             seen[e] = age
 
@@ -2435,7 +2459,11 @@ def get_xray_sessions(window_seconds: int = 600, ip_window_seconds: int = 120) -
         pass
 
     return {
-        e: {"conns": len(conns.get(e, ())), "ips": ips.get(e, set()), "last": seen.get(e, 0)}
+        e: {
+            "conns": len(conns.get(e, ())),
+            "ips": {ip for _, ip in groups.get(e, {}).values()},
+            "last": seen.get(e, 0),
+        }
         for e in seen
     }
 
