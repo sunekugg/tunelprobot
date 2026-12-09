@@ -202,13 +202,16 @@ def _hc_ssh_host(domain: str) -> str:
     return d
 
 
-HC_DNS_RESOLVER = "112.215.198.248"
+HC_DNS_RESOLVER = "1.1.1.1"  # harus resolver yang bisa dijangkau dari VPS (ISP lokal tak bisa)
 
 
 def format_hc_block(domain: str, user: str, pub_key: str, record_type: str = "") -> str:
-    """Blok profil klien SlowDNS HC persis pola acuan (menu a4n SlowdnsHC).
-    DNS memakai resolver ISP yang meneruskan lewat delegasi NS, bukan host VPS.
-    record_type ditampilkan bila server tidak jalan di -dnstt-compat (VayDNS)."""
+    """Blok profil klien SlowDNS HC.
+
+    DNS harus resolver publik yang bisa dijangkau dari VPS. Resolver ISP
+    (mis. 112.215.198.248) hanya menerima query dari jaringan ISP-nya, sehingga
+    dari VPS time-out -> semua browsing mati walau SSH tersambung.
+    """
     pub_key = (pub_key or "").strip()
     if not re.fullmatch(r"[0-9a-fA-F]{64}", pub_key):
         pub_key = "-" if not pub_key else pub_key
