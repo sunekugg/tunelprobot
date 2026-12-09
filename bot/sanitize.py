@@ -83,3 +83,40 @@ def sanitize_html(text: str) -> str:
     for name in reversed(stack):
         out += f"</{name}>"
     return out
+
+
+# === Konversi HTML gaya web/panel (dari template lain) ke subset Telegram ===
+_WEB_BR = re.compile(r"<br\s*/?>", re.I)
+_WEB_P = re.compile(r"</?p[^>]*>", re.I)
+_WEB_STRIP = re.compile(
+    r"</?(?:font|span|div|center|section|article|header|footer|table|thead|tbody|tr|td|th|ul|ol|li|h[1-6]|hr)\b[^>]*>",
+    re.I,
+)
+_WEB_COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+
+def normalize_web_html(text: str) -> str:
+    """Buang tag yang tak dikenal Telegram, ubah <br>/<p> jadi newline.
+
+    Telegram HANYA mengenal b/strong/i/em/u/ins/s/strike/del/a/code/pre/
+    blockquote/span[spoiler]/tg-emoji. Tag panel lain (p, br, font color,
+    div, center, table…) membuat pesan ditolak, jadi dibersihkan di sini:
+    - <br> dan </p><p> → newline (satu paragraf satu baris)
+    - <font color=...>, <span>, <div>, <center>, tabel/daftar → tag dibuang,
+      isi teksnya dipertahankan (warna tidak didukung Telegram)
+    """
+    t = _WEB_COMMENT.sub("", text or "")
+    t = _WEB_BR.sub("\n", t)
+    t = _WEB_P.sub("\n", t)
+    t = _WEB_STRIP.sub("", t)
+    t = re.sub(r"[ \t]+\n", "\n", t)
+    # Template panel memakai <br> di tiap baris + newline asli → rapikan jadi
+    # satu newline per baris, tanpa baris kosong berlebih.
+    t = re.sub(r"\n\s*\n+", "\n", t)
+    t = re.sub(r"<b>\s*</b>", "", t)
+    return t.strip()
+
+
+def custom_html_to_tg(text: str) -> str:
+    """HTML bebas dari operator → HTML yang aman & valid untuk Telegram."""
+    return sanitize_html(normalize_web_html(text))

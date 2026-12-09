@@ -15,7 +15,7 @@ import subprocess
 import uuid
 import types
 import aiosqlite
-from .sanitize import sanitize_html
+from .sanitize import sanitize_html, custom_html_to_tg
 from aiogram import Router, F, BaseMiddleware
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -2824,7 +2824,7 @@ async def fsm_adm_save_welcome_unified(message: Message, state: FSMContext):
         return
 
     if text_updated:
-        new_wel = sanitize_html(new_wel)  # simpan versi aman (tag diizinkan tetap)
+        new_wel = custom_html_to_tg(new_wel)  # HTML web → subset Telegram yang valid
         for k in ("welcome_text", "welcome_message", "welcome_msg"):
             await set_setting(k, new_wel)
 
@@ -2843,7 +2843,7 @@ async def fsm_adm_save_welcome_unified(message: Message, state: FSMContext):
         "━━━━━━━━━━━━━━━━━━━━━━\n"
         + "\n".join(status_lines) + "\n\n"
         "📋 <b>Teks Sambutan Aktif:</b>\n"
-        f"{sanitize_html(cur_wel_saved)}\n"
+        f"{custom_html_to_tg(cur_wel_saved)}\n"
         "━━━━━━━━━━━━━━━━━━━━━━\n"
         "💡 <i>Ketik /start atau klik tombol di bawah untuk melihat hasilnya.</i>"
     )
