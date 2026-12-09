@@ -170,6 +170,20 @@ async def cb_adm_purge_custom(call: CallbackQuery, state: FSMContext):
     )
     await call.answer()
 
+def _welcome_input_text(message: Message) -> str:
+    """Teks welcome dari admin: dukung entitas Telegram MAUPUN HTML mentah.
+
+    Admin yang mengetik tag (<b>, <blockquote>, <a href=...>) menerima teks
+    apa adanya (lalu disanitasi); yang memakai tombol format Telegram memakai
+    message.html_text agar entitas tidak hilang.
+    """
+    raw = (message.text or message.caption or "").strip()
+    html_txt = (message.html_text or "").strip()
+    if raw and re.search(r"<[a-zA-Z/][^>]*>", raw):
+        return raw
+    return html_txt or raw
+
+
 @router.message(AdminPurgeOverlimitFSM.custom_duration)
 async def fsm_adm_purge_custom(message: Message, state: FSMContext):
     if not await _guard_admin(message):
@@ -2672,6 +2686,9 @@ async def cb_adm_edit_welcome_unified(call: CallbackQuery, state: FSMContext):
         "3️⃣ <b>Kirim Gambar/Video Saja</b> (untuk memasang media tanpa mengubah teks saat ini).\n"
         "4️⃣ <b>Kirim Teks Saja</b> (untuk mengubah Teks Welcome saja).\n\n"
         "📌 <b>Placeholder Otomatis:</b> <code>{name}</code>, <code>{id}</code>, <code>{used}/{max}</code>\n"
+        "🧩 <b>HTML didukung:</b> <code>&lt;b&gt;</code> <code>&lt;i&gt;</code> <code>&lt;u&gt;</code> "
+        "<code>&lt;s&gt;</code> <code>&lt;code&gt;</code> <code>&lt;pre&gt;</code> "
+        "<code>&lt;blockquote&gt;</code> <code>&lt;a href=\"...\"&gt;</code>\n"
         f"🎨 <b>Status Media Welcome:</b> <code>{media_badge}</code>\n\n"
         "📋 <b>Teks Welcome Saat Ini:</b>\n"
         f"<code>{html.escape(cur_wel) if cur_wel else 'Selamat datang di Layanan Manajemen Akun VPN Otomatis.'}</code>\n\n"
@@ -2686,6 +2703,7 @@ async def cb_adm_edit_welcome_unified(call: CallbackQuery, state: FSMContext):
     ])
     if has_img or has_vid:
         btns.append([InlineKeyboardButton(text="🗑 Hapus Media Welcome (Gunakan Teks Saja)", callback_data="adm_del_welcome_img")])
+    btns.append([InlineKeyboardButton(text="🗑 Hapus Teks Welcome (media tetap)", callback_data="adm_clear_welcome_text")])
     btns.append([InlineKeyboardButton(text="🔄 Reset Teks & Media ke Default", callback_data="adm_reset_welcome_default")])
     btns.append([InlineKeyboardButton(text="⬅️ Batal / Kembali ke Panel Admin", callback_data="admin_panel")])
 
@@ -2704,6 +2722,27 @@ async def cb_adm_del_welcome_img(call: CallbackQuery, state: FSMContext):
     await generate_portable_backup_sh()
     await call.answer("🗑 Media Welcome berhasil dihapus!", show_alert=True)
     await cb_adm_edit_welcome_unified(call, state)
+
+@router.callback_query(F.data == "adm_clear_welcome_text", StateFilter("*"))
+async def cb_adm_clear_welcome_text(call: CallbackQuery, state: FSMContext):
+    """Hapus teks welcome saja; banner/video tetap aktif."""
+    if not await _guard_admin(call):
+        return
+    for k in ("welcome_text", "welcome_message", "welcome_msg"):
+        await set_setting(k, "")
+    await generate_portable_backup_sh()
+    await call.answer("🗑 Teks welcome dihapus (media tetap)", show_alert=True)
+    await _safe_edit(
+        call,
+        "🗑 <b>Teks welcome dihapus.</b>\n\n"
+        "Banner/video (jika ada) tetap aktif; teks default bot dipakai sampai "
+        "Anda mengirim teks baru lewat menu Welcome.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="👋 Buka Menu Welcome", callback_data="adm_welcome")],
+            [InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin_panel")],
+        ]),
+    )
+
 
 @router.callback_query(F.data == "adm_reset_welcome_default", StateFilter("*"))
 async def cb_adm_reset_welcome_default(call: CallbackQuery, state: FSMContext):
@@ -2753,8 +2792,9 @@ async def fsm_adm_save_welcome_unified(message: Message, state: FSMContext):
         except Exception:
             pass
         media_updated, media_label = True, "🖼 <b>Gambar Banner Welcome:</b>"
-        if message.caption or message.html_text:
-            new_wel = (message.html_text or message.caption or "").strip()
+        _cap = _welcome_input_text(message)
+        if _cap:
+            new_wel = _cap
             text_updated = bool(new_wel)
     elif message.video or message.animation:
         media_obj = message.video or message.animation
@@ -2766,11 +2806,12 @@ async def fsm_adm_save_welcome_unified(message: Message, state: FSMContext):
         except Exception:
             pass
         media_updated, media_label = True, "🎬 <b>Video Welcome:</b>"
-        if message.caption or message.html_text:
-            new_wel = (message.html_text or message.caption or "").strip()
+        _cap = _welcome_input_text(message)
+        if _cap:
+            new_wel = _cap
             text_updated = bool(new_wel)
     else:
-        new_wel = (message.html_text or message.text or "").strip()
+        new_wel = _welcome_input_text(message)
         text_updated = bool(new_wel)
 
     try:
@@ -2783,6 +2824,7 @@ async def fsm_adm_save_welcome_unified(message: Message, state: FSMContext):
         return
 
     if text_updated:
+        new_wel = sanitize_html(new_wel)  # simpan versi aman (tag diizinkan tetap)
         for k in ("welcome_text", "welcome_message", "welcome_msg"):
             await set_setting(k, new_wel)
 

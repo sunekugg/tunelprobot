@@ -18,6 +18,7 @@ import aiosqlite
 from aiogram import Router, F
 from aiogram.filters import CommandStart, Command, CommandObject
 from aiogram.fsm.context import FSMContext
+from aiogram.enums import ButtonStyle
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from .config import DB_PATH, DOMAIN, RESERVED_USERNAMES, now_wib, apply_prefix, USERNAME_PREFIX
 from .db import (
@@ -2790,9 +2791,11 @@ async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bo
     group_link = _normalize_tg_link(await get_setting("welcome_group_link"))
     link_row = []
     if admin_link:
-        link_row.append(InlineKeyboardButton(text="👨‍💻 Hubungi Admin", url=admin_link))
+        link_row.append(InlineKeyboardButton(text="👨‍💻 Hubungi Admin", url=admin_link,
+                                             style=ButtonStyle.PRIMARY))
     if group_link:
-        link_row.append(InlineKeyboardButton(text="💬 Grup Komunitas", url=group_link))
+        link_row.append(InlineKeyboardButton(text="💬 Grup Komunitas", url=group_link,
+                                             style=ButtonStyle.SUCCESS))
     if link_row:
         kb.inline_keyboard.insert(0, link_row)
     return text, kb
