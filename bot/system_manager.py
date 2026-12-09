@@ -2458,6 +2458,27 @@ def get_xray_online_ips(window_seconds: int = XRAY_ONLINE_WINDOW) -> dict[str, d
     return result
 
 
+def get_xray_devices(window_seconds: int = 120) -> dict[str, dict]:
+    """{email: {"ips": set[str], "count": int, "last": int}} — sumber tunggal
+    untuk panel admin maupun menu user.
+
+    Utama: Stats API (`statsonlineiplist`). Fallback: access.log jendela pendek.
+    `count` = jumlah prefix jaringan unik (IPv4 /16, IPv6 /64) = jumlah perangkat.
+    """
+    api = get_xray_online_ips(window_seconds)
+    if api is not None:
+        return api
+    out: dict[str, dict] = {}
+    for email, data in get_xray_sessions(window_seconds).items():
+        ips = data.get("ips_now") or data.get("ips") or set()
+        out[email] = {
+            "ips": set(ips),
+            "count": len({_ip_prefix(ip) for ip in ips}),
+            "last": data.get("last", 0),
+        }
+    return out
+
+
 def get_zivpn_online_ips() -> set[str]:
     """IP klien ZiVPN (UDP :5667) dari tabel conntrack.
 

@@ -1132,7 +1132,7 @@ async def fsm_ext_bcustom_input(message: Message, state: FSMContext):
 
 # === FITUR MENU USER: LIST WILDCARD & DATA PEMAKAIAN SERVER ===
 from .system_manager import (
-    get_cluster_node_stats, get_ssh_active_sessions, get_xray_active_ips
+    get_cluster_node_stats, get_ssh_active_sessions, get_xray_devices
 )
 
 def _format_window_indo(win_str: str) -> str:
@@ -1223,7 +1223,7 @@ async def cb_my_accounts(call: CallbackQuery, state: FSMContext):
         return
 
     ssh_online = get_ssh_active_sessions()
-    xray_online = get_xray_active_ips()
+    xray_dev = get_xray_devices(120)
     lim_ip = await get_effective_limit_ip(uid)
     lim_str = "♾" if lim_ip == 0 else str(lim_ip)
 
@@ -1231,11 +1231,17 @@ async def cb_my_accounts(call: CallbackQuery, state: FSMContext):
     buttons = []
     for idx, (acc_id, acc_type, uname, exp, is_locked, sid, q_gb, u_bytes, spd) in enumerate(rows, 1):
         srv_name = srv_map.get(int(sid), f"Server #{sid}")
-        ip_list = [ip for _, ip in ssh_online.get(uname, [])] if acc_type == "ssh" else list(xray_online.get(uname, set()))
+        if acc_type == "ssh":
+            ip_list = [ip for _, ip in ssh_online.get(uname, [])]
+            n_ip = len(ip_list)
+        else:
+            _dev = xray_dev.get(uname) or {}
+            ip_list = list(_dev.get("ips", ()))
+            n_ip = _dev.get("count", 0)
         if is_locked == 1:
             st_txt = "🔒 Terkunci"
-        elif ip_list:
-            st_txt = f"🟢 Online ({len(ip_list)}/{lim_str} IP)"
+        elif n_ip:
+            st_txt = f"🟢 Online ({n_ip}/{lim_str} IP)"
         else:
             st_txt = f"⚪ Offline (0/{lim_str} IP)"
 
@@ -1291,15 +1297,21 @@ async def cb_usr_manage(call: CallbackQuery, state: FSMContext):
     s_dom = srv["domain"] if srv else DOMAIN
 
     ssh_on = get_ssh_active_sessions()
-    xray_on = get_xray_active_ips()
-    ip_list = [ip for _, ip in ssh_on.get(uname, [])] if acc_type == "ssh" else list(xray_on.get(uname, set()))
+    xray_dev = get_xray_devices(120)
+    if acc_type == "ssh":
+        ip_list = [ip for _, ip in ssh_on.get(uname, [])]
+        n_ip = len(ip_list)
+    else:
+        _dev = xray_dev.get(uname) or {}
+        ip_list = list(_dev.get("ips", ()))
+        n_ip = _dev.get("count", 0)
     lim_ip = await get_effective_limit_ip(row[0])
     lim_str = "Unlimited" if lim_ip == 0 else f"{lim_ip} IP"
 
     if is_locked == 1:
         st_str = "🔒 Terkunci (Limit IP / Kuota)"
-    elif ip_list:
-        st_str = f"🟢 Online ({len(ip_list)}/{lim_str})"
+    elif n_ip:
+        st_str = f"🟢 Online ({n_ip}/{lim_str})"
     else:
         st_str = f"⚪ Offline (0/{lim_str})"
 
@@ -2502,7 +2514,7 @@ async def cb_server_info_enhanced(call: CallbackQuery):
                 acc_srv_owner[uname] = sid
 
     ssh_on = get_ssh_active_sessions()
-    xray_on = get_xray_active_ips()
+    xray_on = get_xray_devices(120)
     online_per_srv: dict[int, int] = {}
     for uname, sid_u in acc_srv_owner.items():
         has_ssh = bool(ssh_on.get(uname))
