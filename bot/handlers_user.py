@@ -698,9 +698,58 @@ async def cb_delete_menu(call: CallbackQuery):
         await call.answer("Anda belum memiliki akun untuk dihapus.", show_alert=True)
         return
     btns = [[InlineKeyboardButton(text=f"🗑 Hapus {r[2]} ({r[1].upper()})", callback_data=f"usr_del_ask:{r[0]}")] for r in rows]
+    if len(rows) > 1:
+        btns.append([InlineKeyboardButton(text=f"🧨 Hapus SEMUA Akun Saya ({len(rows)})", callback_data="usr_del_all_ask")])
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="menu_main")])
     await _safe_edit(call, "🗑 <b>Pilih akun yang ingin dihapus:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
     await call.answer()
+
+@router.callback_query(F.data == "usr_del_all_ask")
+async def cb_usr_del_all_ask(call: CallbackQuery):
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute("SELECT COUNT(*) FROM accounts WHERE tg_id = ?", (call.from_user.id,)) as cur:
+            n = (await cur.fetchone())[0]
+    if not n:
+        await call.answer("Tidak ada akun untuk dihapus.", show_alert=True)
+        return
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"✅ Ya, Hapus SEMUA ({n} akun)", callback_data="usr_del_all_yes"),
+         InlineKeyboardButton(text="❌ Batal", callback_data="delete_menu")]
+    ])
+    await _safe_edit(call, f"⚠️ <b>PERINGATAN!</b>\n\nSemua <b>{n} akun</b> milik Anda akan dihapus permanen dari server. Lanjutkan?",
+                     reply_markup=kb)
+    await call.answer()
+
+
+@router.callback_query(F.data == "usr_del_all_yes")
+async def cb_usr_del_all_yes(call: CallbackQuery):
+    uid = call.from_user.id
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute(
+            "SELECT acc_type, username, COALESCE(server_id, 1), COALESCE(password_or_uuid, username) FROM accounts WHERE tg_id = ?",
+            (uid,),
+        ) as cur:
+            rows = await cur.fetchall()
+        await db.execute("DELETE FROM accounts WHERE tg_id = ?", (uid,))
+        await db.commit()
+    if not rows:
+        await call.answer("Tidak ada akun.", show_alert=True)
+        return
+    xray_sids = set()
+    for acc_type, uname, sid, secret in rows:
+        if acc_type == "ssh":
+            await delete_ssh_on_server(sid, uname)
+        elif acc_type == "zivpn":
+            await remove_zivpn_on_server(sid, secret)
+        else:
+            xray_sids.add(int(sid))
+    for sid in xray_sids:
+        await sync_xray_by_server(sid)
+    await generate_portable_backup_sh()
+    await _safe_edit(call, f"🗑 <b>{len(rows)} akun</b> berhasil dihapus.\n\nSemua sesi aktif ikut terputus.",
+                     reply_markup=await _menu_kb(uid))
+    await call.answer("✅ Semua akun dihapus")
+
 
 @router.callback_query(F.data.startswith("usr_del_ask:"))
 async def cb_usr_del_ask(call: CallbackQuery):

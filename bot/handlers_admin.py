@@ -694,11 +694,27 @@ async def cb_adm_del_all_confirm(call: CallbackQuery):
     await call.answer(f"🗑 Seluruh {len(rows)} akun berhasil dihapus bersih!", show_alert=True)
     await _render_admin_home(call)
 
-@router.callback_query(F.data.in_({"adm_online", "adm_online_all"}))
+ONLINE_PAGE_SIZE = 8
+
+
+def _online_page_cb(mode: str, page: int) -> str:
+    return f"adm_online:{'f' if mode == 'offline' else 'o'}:{page}"
+
+
+@router.callback_query(F.data.startswith("adm_online"))
 async def cb_adm_online(call: CallbackQuery):
     if not await _guard_admin(call):
         return
-    show_offline = call.data == "adm_online_all"
+    parts = (call.data or "").split(":")
+    mode = "online"
+    page = 0
+    if len(parts) >= 3:
+        mode = "offline" if parts[1] == "f" else "online"
+        try:
+            page = max(0, int(parts[2]))
+        except ValueError:
+            page = 0
+
     ssh_map = get_ssh_active_sessions()
     zivpn_ips = get_zivpn_online_ips()
     # Xray: sumber utama Stats API (IP asli + lastSeen), fallback access.log.
@@ -711,17 +727,18 @@ async def cb_adm_online(call: CallbackQuery):
         async with db.execute("SELECT id, tg_id, acc_type, username, limit_ip, is_locked FROM accounts ORDER BY acc_type, username") as cur:
             rows = await cur.fetchall()
 
-    lines = ["👥 <b>Daftar User Online & Status Limit IP</b>\n"]
-    btns = []
-    entries = []
+    online_entries: list[str] = []
+    offline_entries: list[str] = []
+    btns: list[list[InlineKeyboardButton]] = []
     online_count = 0
+
     for acc_id, tg_id, acc_type, uname, acc_lim, is_locked in rows:
         eff_lim = await get_effective_limit_ip(tg_id, acc_lim)
         used = 0
         ago = None
         if acc_type == "ssh":
             sess = ssh_map.get(uname, [])
-            used = len(sess)  # 1 PID dropbear = 1 sesi login = 1 HP
+            used = len(sess)
             metric = "PID"
         elif acc_type == "zivpn":
             used = len(zivpn_ips)
@@ -743,46 +760,67 @@ async def cb_adm_online(call: CallbackQuery):
                              f"used={used} limit={eff_lim} ips={_ips}\n")
             except Exception:
                 pass
+
         if is_locked:
-            badge, rank = "🔒 Terkunci", 0
+            badge = "🔒 Terkunci"
         elif online:
-            badge, rank = "🟢 Online", 1
+            badge = "🟢 Online"
         else:
-            badge, rank = "🔴 Offline", 2
-        if metric == "IP":
-            count_txt = f"({used}/{eff_lim if eff_lim else '∞'} IP)"
-        else:
-            count_txt = f"({used} PID)"
+            badge = "🔴 Offline"
+        count_txt = (f"({used}/{eff_lim if eff_lim else '∞'} IP)" if metric == "IP"
+                     else f"({used} PID)")
         extra = ""
         if ago is not None:
             extra = f" | aktif {ago}s lalu" if ago < 60 else f" | aktif {ago // 60} mnt lalu"
         elif acc_type == "ssh" and online:
             ips = {ip for _, ip in ssh_map.get(uname, []) if ip not in ("127.0.0.1", "::1")}
             extra = f" | IP {', '.join(sorted(ips))}" if ips else ""
-        # Default: hanya online/terkunci. Tombol "Tampilkan Offline" membuka semua.
-        if not (online or is_locked or show_offline):
-            continue
-        entries.append((rank, f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n"
-                              f"  └ {badge} {count_txt}{extra}"))
+        line = (f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n"
+                f"  └ {badge} {count_txt}{extra}")
+        if online or is_locked:
+            online_entries.append((line, acc_id, uname))
+        else:
+            offline_entries.append((line, acc_id, uname))
+
+    items = online_entries if mode == "online" else offline_entries
+    total = len(items)
+    pages = max(1, (total + ONLINE_PAGE_SIZE - 1) // ONLINE_PAGE_SIZE)
+    page = min(page, pages - 1)
+    chunk = items[page * ONLINE_PAGE_SIZE:(page + 1) * ONLINE_PAGE_SIZE]
+
+    title = "🟢 <b>User Online</b>" if mode == "online" else "🔴 <b>User Offline</b>"
+    lines = [f"👥 {title} — {total} akun\n"]
+    if chunk:
+        lines.extend(t for t, _, _ in chunk)
+    else:
+        lines.append("<i>Tidak ada akun pada daftar ini.</i>")
+    if pages > 1:
+        lines.append(f"\n<i>Halaman {page + 1}/{pages}</i>")
+    lines.append(f"\n<i>Total online saat ini: {online_count} akun</i>")
+
+    for _, acc_id, uname in chunk:
         btns.append([InlineKeyboardButton(text=f"⚙️ Kelola: {uname}", callback_data=f"adm_acc_detail:{acc_id}")])
 
-    entries.sort(key=lambda x: x[0])
-    bodies = [t for _, t in entries]
-    # Batas 4096 karakter Telegram: 20 akun teratas (online dulu), sisanya diringkas.
-    if len(bodies) > 20:
-        lines.extend(bodies[:20])
-        lines.append(f"<i>…dan {len(bodies) - 20} akun lain</i>")
-    else:
-        lines.extend(bodies)
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️ Sebelumnya", callback_data=_online_page_cb(mode, page - 1)))
+    if page + 1 < pages:
+        nav.append(InlineKeyboardButton(text="Berikutnya ▶️", callback_data=_online_page_cb(mode, page + 1)))
+    if nav:
+        btns.append(nav)
 
-    lines.append(f"\n<i>Total online: {online_count} akun</i>")
-    toggle_txt = "🟢 Online Saja" if show_offline else "🔴 Tampilkan Offline"
-    toggle_cb = "adm_online" if show_offline else "adm_online_all"
-    btns.append([InlineKeyboardButton(text="🔄 Refresh", callback_data=call.data), InlineKeyboardButton(text=toggle_txt, callback_data=toggle_cb)])
-    btns.append([InlineKeyboardButton(text="🔓 Unlock Semua", callback_data="adm_unlock_all")])
+    btns.append([
+        InlineKeyboardButton(text=("✅ " if mode == "online" else "") + f"🟢 Online ({len(online_entries)})",
+                             callback_data=_online_page_cb("online", 0)),
+        InlineKeyboardButton(text=("✅ " if mode == "offline" else "") + f"🔴 Offline ({len(offline_entries)})",
+                             callback_data=_online_page_cb("offline", 0)),
+    ])
+    btns.append([InlineKeyboardButton(text="🔄 Refresh", callback_data=_online_page_cb(mode, page)),
+                 InlineKeyboardButton(text="🔓 Unlock Semua", callback_data="adm_unlock_all")])
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin_panel")])
     await _safe_edit(call, "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
     await call.answer()
+
 
 @router.callback_query(F.data == "adm_accounts")
 async def cb_adm_accounts(call: CallbackQuery):
