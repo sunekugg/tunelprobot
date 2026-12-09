@@ -6,6 +6,7 @@ import json
 import html
 import re
 import asyncio
+import subprocess
 import datetime
 import asyncio
 import datetime
@@ -68,7 +69,35 @@ async def _periodic_auto_heal_loop(bot: Bot):
 IPLIMIT_PREFIX = "IPLIMIT:"
 # Jumlah cek berturut-turut yang harus melebihi limit sebelum dikunci (×60s).
 IP_GUARD_STRIKES = 3
+# Jeda verifikasi setelah user Xray/zivpn dicabut: kalau masih online, service direstart.
+KICK_VERIFY_DELAY = 10
 _over_strikes: dict[int, int] = {}
+
+
+async def _kick_zivpn():
+    """Putuskan sesi UDP zivpn yang sudah berjalan (restart service singkat)."""
+    if not KICK_VERIFY_DELAY:
+        return
+    await asyncio.to_thread(
+        subprocess.run, ["systemctl", "restart", "zivpn"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
+    )
+
+
+async def _kick_xray(uname: str):
+    """Pastikan koneksi user Xray benar-benar putus.
+
+    Cabut user dari config (sync) sudah menolak koneksi baru; kalau setelah
+    jeda user masih terlihat online di Stats API, restart xray (klien lain
+    reconnect otomatis).
+    """
+    if KICK_VERIFY_DELAY:
+        await asyncio.sleep(KICK_VERIFY_DELAY)
+    if (get_xray_online_ips(30) or {}).get(uname):
+        await asyncio.to_thread(
+            subprocess.run, ["systemctl", "restart", "xray"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+        )
 
 
 async def enforce_ip_limits(bot: Bot) -> None:
@@ -204,11 +233,16 @@ async def enforce_ip_limits(bot: Bot) -> None:
             )
             await db.commit()
         if acc_type == "ssh":
+            # usermod -L + pkill -9 -u <user> → sesi langsung terputus.
             await lock_ssh_on_server(sid, uname, lock=True, password=secret)
         elif acc_type == "zivpn":
             await remove_zivpn_on_server(sid, secret)
+            await _kick_zivpn()
         else:
+            # Cabut user dari config (koneksi baru ditolak), lalu paksa putus:
+            # kalau masih terlihat online, restart xray (klien lain reconnect).
             await sync_xray_by_server(sid)
+            await _kick_xray(uname)
         try:
             await bot.send_message(
                 chat_id=tg_id,

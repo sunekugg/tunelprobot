@@ -25,6 +25,7 @@ async def fake_eff(tg_id, acc_limit_ip=-1):
 
 
 sch.get_setting = fake_setting
+sch.KICK_VERIFY_DELAY = 0
 sch.get_effective_limit_ip = fake_eff
 sch.get_ssh_active_sessions = lambda: {"t-ssh": [(1, "1.1.1.1"), (2, "1.1.1.2"), (3, "1.1.1.3")]}
 sch.get_xray_online_ips = lambda w=120: {"t-vless": {"ips": {"8.8.8.8", "9.9.9.9", "7.7.7.7"}, "last": 1}}
@@ -44,7 +45,17 @@ async def fake_remz(sid, pw):
     calls.append(("zivpn_rem", sid))
 
 
+async def fake_kick_xray(uname):
+    calls.append(("xray_kick", uname))
+
+
+async def fake_kick_zivpn():
+    calls.append(("zivpn_kick",))
+
+
 sch.lock_ssh_on_server = fake_lock
+sch._kick_xray = fake_kick_xray
+sch._kick_zivpn = fake_kick_zivpn
 sch.sync_xray_by_server = fake_sync
 sch.add_zivpn_on_server = fake_addz
 sch.remove_zivpn_on_server = fake_remz
