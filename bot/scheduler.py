@@ -108,8 +108,13 @@ def _split_pre_block(text: str, limit: int = 3000) -> list[str]:
     return out or [""]
 
 
-async def send_expired_report(bot: Bot, by_type: dict[str, list[tuple[str, str]]]) -> None:
-    """Kirim rekap akun yang baru kedaluwarsa (satu pesan per tipe akun)."""
+async def send_expired_report(bot: Bot, by_type: dict[str, list[tuple[str, str]]],
+                              chat_id: int | None = None) -> None:
+    """Kirim rekap akun yang baru kedaluwarsa (satu pesan per tipe akun).
+
+    `chat_id` diisi untuk notifikasi per user; kosong = pakai target admin/grup
+    (`alert_target`).
+    """
     if not by_type:
         return
     from .login_notifier import send_alert
@@ -130,7 +135,16 @@ async def send_expired_report(bot: Bot, by_type: dict[str, list[tuple[str, str]]
                     f"\n<pre>{block}</pre>")
             if i == len(blocks) - 1:
                 text += f"\n\n<b>Total : {total}</b>"
-            await send_alert(bot, text)
+            if chat_id is None:
+                await send_alert(bot, text)
+            else:
+                try:
+                    await bot.send_message(
+                        chat_id=chat_id, text=text,
+                        link_preview_options=LinkPreviewOptions(is_disabled=True),
+                    )
+                except Exception:
+                    pass
 # Jeda verifikasi setelah user Xray/zivpn dicabut: kalau masih online, service direstart.
 KICK_VERIFY_DELAY = 10
 _over_score: dict[int, int] = {}
@@ -494,11 +508,8 @@ async def scheduler_loop(bot: Bot):
                             expired_report.setdefault(atype, []).append((uname, exp_dt.strftime("%Y-%m-%d")))
                             try:
                                 if (await get_setting("notif_expired_user")) == "1":
-                                    await bot.send_message(
-                                        chat_id=uid,
-                                        text=(f"⏰ <b>Akun Expired</b>\n\nAkun <code>{html.escape(uname)}</code> "
-                                              "sudah kedaluwarsa dan dikunci."),
-                                        reply_markup=kb_start_btn,
+                                    await send_expired_report(
+                                        bot, {atype: [(uname, exp_dt.strftime("%Y-%m-%d"))]}, chat_id=uid
                                     )
                             except Exception:
                                 pass
@@ -513,18 +524,11 @@ async def scheduler_loop(bot: Bot):
                         else:
                             affected_xray_srvs.add(sid)
                         try:
-                            # Toggle notif expired ke user
+                            # Notif ke user format sama dengan laporan admin/grup.
                             if (await get_setting("notif_expired_user")) == "1":
-                                msg = (
-                                    "⏰ <b>Pemberitahuan Akun Expired</b>\n\n"
-                                    f"• <b>Akun:</b> <code>{html.escape(uname)}</code> ({atype.upper()})\n"
-                                    f"• <b>Server:</b> <code>{html.escape(s_name)}</code>\n"
-                                    f"• <b>Tanggal Buat:</b> <code>{html.escape(created_at)} WIB</code>\n"
-                                    f"• <b>Tanggal Expired:</b> <code>{html.escape(exp_str)} WIB</code>\n"
-                                    f"• <b>Keterangan:</b> Lewat waktu expired ({now_str} WIB)\n\n"
-                                    "Akun telah dihapus otomatis dari server."
+                                await send_expired_report(
+                                    bot, {atype: [(uname, exp_dt.strftime("%Y-%m-%d"))]}, chat_id=uid
                                 )
-                                await bot.send_message(chat_id=uid, text=msg, reply_markup=kb_start_btn)
                         except Exception:
                             pass
                         continue
