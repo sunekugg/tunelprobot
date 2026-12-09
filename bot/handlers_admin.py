@@ -41,7 +41,7 @@ from .system_manager import (
     add_zivpn_on_server, remove_zivpn_on_server,
     sync_xray_by_server, update_ssh_banner, sync_banner_all_servers,
     format_bytes_human, set_server_speed_limit, sync_ssh_bw_rules_on_server,
-    get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_sessions, get_server_stats, check_service_status,
+    get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_sessions, get_zivpn_online_ips, get_server_stats, check_service_status,
     generate_portable_backup_sh, restore_from_sh_content, send_account_topic_notification
 )
 from .states import (
@@ -703,12 +703,14 @@ async def cb_adm_online(call: CallbackQuery):
     # Xray: `accepted` tak muncul selama koneksi hidup, jadi pakai sesi
     # 10 menit terakhir (last-seen + jumlah koneksi/IP per akun).
     xray_sess = get_xray_sessions(600)
+    zivpn_ips = get_zivpn_online_ips()
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         async with db.execute("SELECT id, tg_id, acc_type, username, limit_ip, is_locked FROM accounts ORDER BY acc_type, username") as cur:
             rows = await cur.fetchall()
 
     lines = ["👥 <b>Daftar User Online & Status Limit IP</b>\n"]
     btns = []
+    entries = []
     online_count = 0
     for acc_id, tg_id, acc_type, uname, acc_lim, is_locked in rows:
         eff_lim = await get_effective_limit_ip(tg_id, acc_lim)
@@ -724,6 +726,13 @@ async def cb_adm_online(call: CallbackQuery):
             else:
                 detail = "Login: <b>0</b>"
             online = n_pid > 0
+        elif acc_type == "zivpn":
+            # zivpn tak punya log auth per user; satu-satunya jejak = flow UDP
+            # :5667 di conntrack. Kalau hanya ada 1 akun zivpn, IP flow itu
+            # memang miliknya.
+            online = bool(zivpn_ips)
+            detail = (f"Login: <b>{len(zivpn_ips)} IP</b> | {', '.join(sorted(zivpn_ips))}"
+                      if online else "Login: <b>0</b>")
         else:
             s = xray_sess.get(uname)
             online = s is not None or xray_conn.get(uname, 0) > 0
@@ -746,8 +755,15 @@ async def cb_adm_online(call: CallbackQuery):
             tail = f" / {lim_str}" if acc_type == "ssh" else ""
             if acc_type == "ssh" and len(sess) > 1:
                 tail += f" | {len(sess)} PID"
-            lines.append(f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n  └ {lock_badge} | {detail}{tail}")
+            entries.append(f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n  └ {lock_badge} | {detail}{tail}")
             btns.append([InlineKeyboardButton(text=f"⚙️ Kelola: {uname}", callback_data=f"adm_acc_detail:{acc_id}")])
+
+    # Batas 4096 karakter Telegram: tampilkan 25 akun pertama, sisanya diringkas.
+    if len(entries) > 25:
+        lines.extend(entries[:25])
+        lines.append(f"<i>…dan {len(entries) - 25} akun lain (pakai Refresh untuk lihat lagi)</i>")
+    else:
+        lines.extend(entries)
 
     if online_count == 0:
         lines.append("<i>Tidak ada akun yang sedang online atau terkunci saat ini.</i>")

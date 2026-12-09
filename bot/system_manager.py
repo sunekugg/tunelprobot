@@ -2059,7 +2059,7 @@ def _read_dropbear_auth_map(pids: set[str] | None = None) -> dict[str, tuple[str
         return ip
 
     pat = re.compile(
-        r"(?:dropbear)?\[(\d+)\].*?Password auth succeeded for '([^']+)' from (\S+?)(?::(\d+))?\s*$"
+        r"(?:dropbear)?\[(\d+)\].*?(?:Password|Pubkey) auth succeeded for '([^']+)' from (\S+?)(?::(\d+))?\s*$"
     )
 
     # Sumber 0: file log dropbear. Di sini unit dropbear jalan -EF dengan
@@ -2071,7 +2071,7 @@ def _read_dropbear_auth_map(pids: set[str] | None = None) -> dict[str, tuple[str
         try:
             if pids:
                 alt = "|".join(re.escape(p) for p in pids)
-                cmd = ["grep", "-a", "-E", rf"\[({alt})\].*Password auth succeeded for", db_log]
+                cmd = ["grep", "-a", "-E", rf"\[({alt})\].*auth succeeded for", db_log]
             else:
                 cmd = ["tail", "-n", "2000", db_log]
             out = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, timeout=8)
@@ -2151,6 +2151,9 @@ def _read_ps_user_maps() -> tuple[dict[str, str], dict[str, list[str]]]:
         pass
     return pid_user_map, ppid_children_map
 
+_PID_USER_CACHE: dict[str, str] = {}
+
+
 def get_ssh_active_sessions() -> dict[str, list[tuple[int, str]]]:
     """Sesi SSH/dropbear aktif → {username: [(pid, remote_ip)]}.
 
@@ -2163,9 +2166,15 @@ def get_ssh_active_sessions() -> dict[str, list[tuple[int, str]]]:
     pid_user_map, ppid_children_map = _read_ps_user_maps()
     ipmap = _read_ipmap()  # baca sekali, dipakai berulang di loop
 
+    # Cache PID→user antar-panggilan: baris auth bisa tergilas log (log 26MB,
+    # rotasi harian) padahal sesinya masih hidup → tanpa cache user hilang dari
+    # daftar online. Entri dibuang saat PID-nya sudah tak ada di /proc.
+    global _PID_USER_CACHE
+    _PID_USER_CACHE = {p: u for p, u in _PID_USER_CACHE.items() if os.path.exists(f"/proc/{p}")}
+
     def resolve_user(pid_str: str) -> str | None:
-        # Prioritas: user VPN non-root > user dari auth-log.
-        u = pid_user_map.get(pid_str)
+        # Prioritas: user VPN non-root > cache > user dari auth-log.
+        u = pid_user_map.get(pid_str) or _PID_USER_CACHE.get(pid_str)
         if u and u not in _SYS_USERS:
             return u
         u2, _ip = db_map.get(pid_str, ("", ""))
@@ -2213,6 +2222,7 @@ def get_ssh_active_sessions() -> dict[str, list[tuple[int, str]]]:
             real = ipmap.get(peer_port, {}).get("ip")
             use_ip = real if real else peer_ip
             result.setdefault(u, []).append((pid, use_ip))
+            _PID_USER_CACHE[pid_str] = u
     except Exception:
         pass
 
@@ -2330,6 +2340,27 @@ def get_xray_conn_counts(window_seconds: int = 120) -> dict[str, int]:
 
 
 XRAY_INBOUND_PORTS = {"10001", "10002", "10003", "10004", "10005", "10006", "10007", "10008", "10009"}
+
+
+def get_zivpn_online_ips() -> set[str]:
+    """IP klien ZiVPN (UDP :5667) dari tabel conntrack.
+
+    zivpn tak menulis log auth per user, jadi satu-satunya jejak sesi adalah
+    flow UDP di /proc/net/nf_conntrack. Tidak bisa dipetakan per akun (auth
+    hanya password) — dipakai sebagai status online bila hanya ada 1 akun.
+    """
+    ips: set[str] = set()
+    try:
+        with open("/proc/net/nf_conntrack", "r", errors="ignore") as f:
+            for line in f:
+                if " dport=5667" not in line or line.split()[2:3] != ["udp"]:
+                    continue
+                m = re.search(r"src=(\S+) dst=(\S+) sport=\d+ dport=5667", line)
+                if m and m.group(1) != m.group(2):
+                    ips.add(m.group(1))
+    except Exception:
+        return set()
+    return ips
 
 
 def get_xray_sessions(window_seconds: int = 600) -> dict[str, dict]:
