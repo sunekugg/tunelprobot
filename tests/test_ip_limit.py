@@ -52,6 +52,10 @@ async def fake_server_isp():
 sch.get_server_isp = fake_server_isp
 
 
+async def fake_kick_ssh(sessions):
+    calls.append(("ssh_kick", len(sessions)))
+
+
 async def fake_kick_xray(uname):
     calls.append(("xray_kick", uname))
 
@@ -62,6 +66,7 @@ async def fake_kick_zivpn():
 
 sch.lock_ssh_on_server = fake_lock
 sch._kick_xray = fake_kick_xray
+sch._kick_ssh = fake_kick_ssh
 sch._kick_zivpn = fake_kick_zivpn
 sch.sync_xray_by_server = fake_sync
 sch.add_zivpn_on_server = fake_addz

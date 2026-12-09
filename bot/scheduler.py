@@ -160,39 +160,40 @@ async def _append_open_line(bot, acc_id):
             pass
 
 
-async def _kick_zivpn():
-    """Putuskan sesi UDP zivpn yang sudah berjalan (restart service singkat)."""
-    if not KICK_VERIFY_DELAY:
+async def _kick_ssh(sessions: list) -> None:
+    """Putuskan sesi SSH: bunuh proses dropbear anak milik sesi itu.
+
+    `pkill -u <user>` tidak mempan karena dropbear anak berjalan sebagai root
+    dan sesi tunneling tidak punya shell milik user. PID diambil dari peta
+    sesi (ss + log auth), jadi yang terbunuh hanya sesi akun ini.
+    """
+    pids = [int(pid) for pid, _ in sessions if pid]
+    if not pids:
         return
     await asyncio.to_thread(
-        subprocess.run, ["systemctl", "restart", "zivpn"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
+        subprocess.run, ["kill", "-9", *map(str, pids)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
     )
 
 
 async def _kick_xray(uname: str):
-    """Pastikan koneksi user Xray benar-benar putus.
+    """Putuskan sesi Xray yang sudah berjalan.
 
-    Cabut user dari config (sync) sudah menolak koneksi baru; kalau setelah
-    jeda user masih terlihat online di Stats API, restart xray (klien lain
-    reconnect otomatis).
+    Mencabut user dari config hanya menolak koneksi baru — sesi yang sudah
+    terbentuk tetap jalan sampai socket-nya ditutup. Karena itu xray direstart
+    (klien lain reconnect otomatis dalam ~1 detik).
     """
-    if KICK_VERIFY_DELAY:
-        await asyncio.sleep(KICK_VERIFY_DELAY)
-    # Hanya restart kalau user masih benar-benar beraktifitas (10 detik terakhir).
-    # Akun yang sudah idle tidak perlu diputus paksa — tidak ada trafik lagi.
-    if (get_xray_online_ips(10) or {}).get(uname):
-        await asyncio.to_thread(
-            subprocess.run, ["systemctl", "restart", "xray"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
-        )
+    await asyncio.to_thread(
+        subprocess.run, ["systemctl", "restart", "xray"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+    )
 
 
 async def enforce_ip_limits(bot: Bot) -> None:
     """Tegakkan limit IP per akun.
 
-    SSH: jumlah PID dropbear (=sesi/HP). Xray: jumlah IP unik 10 menit. zivpn:
-    flow UDP (hanya bila cuma 1 akun zivpn). Aksi mengikuti setting
+    SSH: jumlah PID dropbear (=sesi/HP). Xray: jumlah perangkat (prefix IP).
+    ZiVPN (UDP) tidak dihitung — tidak ada sesi per akun. Aksi mengikuti setting
     `violation_action`: lock_temp (default) = kunci `lock_duration_min` menit,
     notif = beri tahu admin saja.
     """
@@ -205,7 +206,6 @@ async def enforce_ip_limits(bot: Bot) -> None:
         dur_min = 15
 
     ssh_map = get_ssh_active_sessions()
-    zivpn_ips = get_zivpn_online_ips()
     xray_api = get_xray_online_ips(120)
     if xray_api is None:
         xray_api = {u: {"ips": v.get("ips_now") or v["ips"], "last": v["last"]}
@@ -219,10 +219,11 @@ async def enforce_ip_limits(bot: Bot) -> None:
         )
         rows = await cur.fetchall()
 
-    zivpn_accounts = [r for r in rows if r[2] == "zivpn"]
     now = datetime.datetime.now()
 
     for acc_id, tg_id, acc_type, uname, acc_lim, locked, locked_until, viol, sid, secret in rows:
+        if acc_type == "zivpn":
+            continue  # ZiVPN (UDP) tidak punya hitungan sesi per akun → dikecualikan
         eff = await get_effective_limit_ip(tg_id, acc_lim)
         if eff <= 0:
             continue
@@ -264,8 +265,6 @@ async def enforce_ip_limits(bot: Bot) -> None:
         # --- hitung pemakaian ---
         if acc_type == "ssh":
             used = len(ssh_map.get(uname, []))
-        elif acc_type == "zivpn":
-            used = len(zivpn_ips) if len(zivpn_accounts) == 1 else 0
         else:
             # ips_now = prefix jaringan yang aktif 90 detik terakhir; IP seluler
             # yang berganti saat reconnect tidak dihitung sebagai perangkat baru.
@@ -312,11 +311,8 @@ async def enforce_ip_limits(bot: Bot) -> None:
             )
             await db.commit()
         if acc_type == "ssh":
-            # usermod -L + pkill -9 -u <user> → sesi langsung terputus.
             await lock_ssh_on_server(sid, uname, lock=True, password=secret)
-        elif acc_type == "zivpn":
-            await remove_zivpn_on_server(sid, secret)
-            await _kick_zivpn()
+            await _kick_ssh(ssh_map.get(uname, []))
         else:
             # Cabut user dari config (koneksi baru ditolak), lalu paksa putus:
             # kalau masih terlihat online, restart xray (klien lain reconnect).
