@@ -68,10 +68,10 @@ async def _periodic_auto_heal_loop(bot: Bot):
 
 IPLIMIT_PREFIX = "IPLIMIT:"
 # Jumlah cek berturut-turut yang harus melebihi limit sebelum dikunci (×60s).
-IP_GUARD_STRIKES = 3
+IP_GUARD_STRIKES = 2
 # Jeda verifikasi setelah user Xray/zivpn dicabut: kalau masih online, service direstart.
 KICK_VERIFY_DELAY = 10
-_over_strikes: dict[int, int] = {}
+_over_score: dict[int, int] = {}
 
 
 async def _kick_zivpn():
@@ -93,7 +93,9 @@ async def _kick_xray(uname: str):
     """
     if KICK_VERIFY_DELAY:
         await asyncio.sleep(KICK_VERIFY_DELAY)
-    if (get_xray_online_ips(30) or {}).get(uname):
+    # Hanya restart kalau user masih benar-benar beraktifitas (10 detik terakhir).
+    # Akun yang sudah idle tidak perlu diputus paksa — tidak ada trafik lagi.
+    if (get_xray_online_ips(10) or {}).get(uname):
         await asyncio.to_thread(
             subprocess.run, ["systemctl", "restart", "xray"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
@@ -154,7 +156,7 @@ async def enforce_ip_limits(bot: Bot) -> None:
                     "UPDATE accounts SET is_locked = 0, locked_until = '' WHERE id = ?", (acc_id,)
                 )
                 await db.commit()
-            _over_strikes.pop(acc_id, None)
+            _over_score.pop(acc_id, None)
             if acc_type == "ssh":
                 await lock_ssh_on_server(sid, uname, lock=False, password=secret)
             elif acc_type == "zivpn":
@@ -184,7 +186,11 @@ async def enforce_ip_limits(bot: Bot) -> None:
             _xr = xray_api.get(uname) or {}
             used = _xr.get("count", len(_xr.get("ips", ())))
         if used <= eff:
-            _over_strikes.pop(acc_id, None)
+            # Skor meluruh, tidak langsung nol: PID koneksi SSH dan IP seluler
+            # naik-turun, reset keras membuat pelanggaran tak pernah terkunci.
+            prev = _over_score.get(acc_id, 0)
+            if prev:
+                _over_score[acc_id] = prev - 1
             continue
         # Jejak audit: IP apa saja yang dibaca saat melebihi limit.
         try:
@@ -195,8 +201,8 @@ async def enforce_ip_limits(bot: Bot) -> None:
         except Exception:
             pass
         # Anti false-positive: hanya kunci bila melebihi limit beberapa cek berturut.
-        _over_strikes[acc_id] = _over_strikes.get(acc_id, 0) + 1
-        if _over_strikes[acc_id] == 1:
+        _over_score[acc_id] = _over_score.get(acc_id, 0) + 1
+        if _over_score[acc_id] == 1:
             # Peringatan dulu; kunci baru setelah beberapa cek berturut.
             try:
                 await bot.send_message(
@@ -209,7 +215,7 @@ async def enforce_ip_limits(bot: Bot) -> None:
                 )
             except Exception:
                 pass
-        if _over_strikes[acc_id] < IP_GUARD_STRIKES:
+        if _over_score[acc_id] < IP_GUARD_STRIKES:
             continue
 
         if action == "notif":
@@ -258,13 +264,14 @@ async def enforce_ip_limits(bot: Bot) -> None:
 
 
 async def _periodic_ip_guard_loop(bot: Bot):
-    await asyncio.sleep(90)
+    # Cek tiap 30 detik: pelanggaran diputus ~30-60 detik setelah terdeteksi.
+    await asyncio.sleep(60)
     while True:
         try:
             await enforce_ip_limits(bot)
         except Exception as e:
             print(f"[IP-GUARD LOOP ERROR] {e}")
-        await asyncio.sleep(60)
+        await asyncio.sleep(30)
 
 
 async def scheduler_loop(bot: Bot):

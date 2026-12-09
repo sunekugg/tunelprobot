@@ -96,9 +96,7 @@ async def main():
     bot = FakeBot()
     # strike 1 & 2: belum boleh kunci (anti false-positive 3 cek berturut)
     await sch.enforce_ip_limits(bot)
-    assert row("t-ssh")[0] == 0, row("t-ssh")
-    await sch.enforce_ip_limits(bot)
-    assert row("t-ssh")[0] == 0, row("t-ssh")
+    assert row("t-ssh")[0] == 0, row("t-ssh")  # skor 1: peringatan saja
     calls.clear()
     await sch.enforce_ip_limits(bot)
     lock_ssh, lock_until_ssh, viol_ssh = row("t-ssh")
@@ -108,8 +106,22 @@ async def main():
     assert ("ssh_lock", "t-ssh", True) in calls
     assert row("t-vless")[0] == 1, row("t-vless")
     assert ("xray_sync", 1) in calls
-    assert len(bot.msgs) == 4, bot.msgs  # 2 peringatan + 2 notif kunci
-    assert any("Peringatan Limit IP" in m[1] for m in bot.msgs)
+    assert sum("Peringatan Limit IP" in m[1] for m in bot.msgs) >= 2, bot.msgs
+    assert sum("Dikunci Sementara" in m[1] for m in bot.msgs) >= 2, bot.msgs
+
+    # uji flapping: over, under, over, over, over -> skor 3 -> terkunci
+    import bot.scheduler as _s
+    _s._over_score.clear()
+    c = sqlite3.connect(TMP)
+    c.execute("UPDATE accounts SET is_locked=0, locked_until='' WHERE username='t-ssh'")
+    c.execute("UPDATE accounts SET is_locked=0, locked_until='' WHERE username='t-vless'")
+    c.commit(); c.close()
+    seq = [3, 1, 3, 3, 3]  # jumlah PID palsu per cek (limit 2)
+    for n in seq:
+        _s.get_ssh_active_sessions = lambda n=n: {"t-ssh": [(i, "1.1.1.1") for i in range(n)]}
+        await sch.enforce_ip_limits(bot)
+    assert row("t-ssh")[0] == 1, ("flapping tetap harus kunci", row("t-ssh"))
+    print("OK flapping")
 
     # idempotent: tidak lock ulang akun yang sudah terkunci
     calls.clear()
