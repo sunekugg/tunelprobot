@@ -2741,12 +2741,8 @@ async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bo
         quota_line_str = f"♾ Unlimited (Terpakai: {used})"
         max_str_placeholder = "♾"
     else:
-        if str(reset_str).lower().startswith("per "):
-            reset_disp = f"Periode {reset_str[4:].strip()}"
-        elif used == 0:
-            reset_disp = f"Periode {win_raw}"
-        else:
-            reset_disp = f"Periode {win_raw} • {reset_str}"
+        # Tampilkan tanggal reset saja (tanpa teks "Periode 5d").
+        reset_disp = (str(reset_str).replace("Periode ", "").strip() or "-")
         quota_line_str = f"{used}/{max_lim} (Reset: {reset_disp})"
         max_str_placeholder = str(max_lim)
 
@@ -2792,7 +2788,7 @@ async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bo
     link_row = []
     if admin_link:
         link_row.append(InlineKeyboardButton(text="👨‍💻 Hubungi Admin", url=admin_link,
-                                             style=ButtonStyle.PRIMARY))
+                                             style=ButtonStyle.SUCCESS))
     if group_link:
         link_row.append(InlineKeyboardButton(text="💬 Grup Komunitas", url=group_link,
                                              style=ButtonStyle.SUCCESS))

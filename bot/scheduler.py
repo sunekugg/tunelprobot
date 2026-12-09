@@ -120,7 +120,7 @@ async def send_expired_report(bot: Bot, by_type: dict[str, list[tuple[str, str]]
     from .login_notifier import send_alert
     domain = await _domain_name()
     try:
-        isp = await get_server_isp() or "-"
+        isp = re.sub(r"^AS\d+\s+", "", (await get_server_isp() or "").strip()) or "-"
     except Exception:
         isp = "-"
     head = f"<pre>DOMAIN : {html.escape(domain)}\nISP    : {html.escape(isp)}</pre>"
