@@ -2713,6 +2713,19 @@ from .system_manager import rank_servers_by_health
 
 from .ui_theme import get_ui_theme_sync, make_capacity_bar
 
+def _normalize_tg_link(raw: str) -> str:
+    """Terima @username, username, t.me/x, atau URL penuh → URL tombol valid."""
+    v = (raw or "").strip()
+    if not v:
+        return ""
+    low = v.lower()
+    if low.startswith(("https://", "http://", "tg://")):
+        return v
+    if low.startswith(("t.me/", "telegram.me/", "telegram.dog/")):
+        return "https://" + v
+    return "https://t.me/" + v.lstrip("@")
+
+
 async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bool = False) -> tuple[str, InlineKeyboardMarkup]:
     _, used, max_lim, reset_str = await check_daily_creation_quota(uid)
     lim_ip = await get_effective_limit_ip(uid)
@@ -2773,12 +2786,12 @@ async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bo
     )
     kb = main_menu_kb(await has_panel_access(uid))
     # Link admin & grup (opsional, diatur dari panel).
-    admin_link = (await get_setting("welcome_admin_link") or "").strip()
-    group_link = (await get_setting("welcome_group_link") or "").strip()
+    admin_link = _normalize_tg_link(await get_setting("welcome_admin_link"))
+    group_link = _normalize_tg_link(await get_setting("welcome_group_link"))
     link_row = []
-    if admin_link and admin_link.lower().startswith(("http://", "https://", "tg://")):
+    if admin_link:
         link_row.append(InlineKeyboardButton(text="👨‍💻 Hubungi Admin", url=admin_link))
-    if group_link and group_link.lower().startswith(("http://", "https://", "tg://")):
+    if group_link:
         link_row.append(InlineKeyboardButton(text="💬 Grup Komunitas", url=group_link))
     if link_row:
         kb.inline_keyboard.insert(0, link_row)
