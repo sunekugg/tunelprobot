@@ -41,7 +41,7 @@ from .system_manager import (
     add_zivpn_on_server, remove_zivpn_on_server,
     sync_xray_by_server, update_ssh_banner, sync_banner_all_servers,
     format_bytes_human, set_server_speed_limit, sync_ssh_bw_rules_on_server,
-    get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_server_stats, check_service_status,
+    get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_last_seen, get_server_stats, check_service_status,
     generate_portable_backup_sh, restore_from_sh_content, send_account_topic_notification
 )
 from .states import (
@@ -700,6 +700,9 @@ async def cb_adm_online(call: CallbackQuery):
         return
     ssh_map = get_ssh_active_sessions()
     xray_conn = get_xray_conn_counts(120)
+    # Xray: `accepted` tak muncul selama koneksi hidup, jadi pakai last-seen
+    # 10 menit agar user yang konek-tapi-idle tetap terhitung online.
+    xray_seen = get_xray_last_seen(600)
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         async with db.execute("SELECT id, tg_id, acc_type, username, limit_ip, is_locked FROM accounts ORDER BY acc_type, username") as cur:
             rows = await cur.fetchall()
@@ -717,9 +720,17 @@ async def cb_adm_online(call: CallbackQuery):
             online = n_pid > 0
         else:
             # Xray WS jalur ini tak membaca X-Real-IP (build v26.10.31) → tak ada
-            # Real IP & tak ada PID nyata. Tampilkan status online, tanpa angka.
-            online = xray_conn.get(uname, 0) > 0
-            detail = "Login: <b>Online</b> (IP tidak tersedia)" if online else "Login: <b>0</b>"
+            # Real IP. Online = ada request dalam 10 menit terakhir (last-seen),
+            # bukan cuma `accepted` di 2 menit terakhir.
+            age = xray_seen.get(uname)
+            online = age is not None or xray_conn.get(uname, 0) > 0
+            if age is not None:
+                ago = f"{age}s lalu" if age < 60 else f"{age // 60} mnt lalu"
+                detail = f"Login: <b>Online</b> (aktif {ago})"
+            elif online:
+                detail = "Login: <b>Online</b>"
+            else:
+                detail = "Login: <b>0</b>"
         if online or is_locked:
             online_count += 1
             lock_badge = " 🔒[TERKUNCI]" if is_locked else " 🟢[ONLINE]"

@@ -2329,6 +2329,48 @@ def get_xray_conn_counts(window_seconds: int = 120) -> dict[str, int]:
     return counts
 
 
+def get_xray_last_seen(window_seconds: int = 600) -> dict[str, int]:
+    """{email: detik sejak request terakhir} dari access.log Xray.
+
+    `accepted` hanya tercatat saat koneksi baru dibuka, bukan selama koneksi
+    hidup — jadi user yang sedang konek tapi idle >2 menit hilang dari hitungan
+    get_xray_conn_counts(). Window default 10 menit + waktu relatif ini yang
+    dipakai panel User Online.
+    """
+    seen: dict[str, int] = {}
+    if not os.path.exists(XRAY_ACCESS_LOG):
+        return seen
+    now = datetime.datetime.now()
+    try:
+        with open(XRAY_ACCESS_LOG, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            fsize = f.tell()
+            # 2 MB terakhir: cukup untuk window 10 menit walau traffic padat.
+            f.seek(max(0, fsize - 2_000_000), os.SEEK_SET)
+            lines = f.read().decode("utf-8", errors="ignore").splitlines()
+    except Exception:
+        return seen
+    for line in lines:
+        if "email:" not in line:
+            continue
+        m_time = re.match(r"^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})", line)
+        if not m_time:
+            continue
+        try:
+            log_dt = datetime.datetime.strptime(m_time.group(1), "%Y/%m/%d %H:%M:%S")
+        except Exception:
+            continue
+        age = int((now - log_dt).total_seconds())
+        if age < 0 or age > window_seconds:
+            continue
+        m_email = re.search(r"email:\s*([a-zA-Z0-9_-]+)", line)
+        if m_email:
+            e = m_email.group(1)
+            if age < seen.get(e, 10**9):
+                seen[e] = age
+    return seen
+
+
 def get_haproxy_client_ips(window_seconds: int = 120) -> dict[str, set[str]]:
     """IP HP asli user dari /var/log/nginx/realip.log.
 
