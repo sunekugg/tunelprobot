@@ -64,6 +64,32 @@ async def get_isp_info() -> tuple[str, str]:
         pass
     return _ISP_CACHE["city"], _ISP_CACHE["isp"]
 
+_IP_ISP_CACHE: dict[str, tuple[str, float]] = {}
+
+
+async def get_ip_isp(ip: str) -> str:
+    """Nama ISP/org untuk satu IP klien (cache 6 jam, dipakai notif multi-login)."""
+    if not ip or ip in ("127.0.0.1", "::1"):
+        return ""
+    now = time.time()
+    hit = _IP_ISP_CACHE.get(ip)
+    if hit and now - hit[1] < 6 * 3600:
+        return hit[0]
+    try:
+        async with aiohttp.ClientSession() as session:
+            url = f"http://ip-api.com/json/{ip}?fields=status,isp,org,as"
+            async with session.get(url, timeout=5) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    if data.get("status") == "success":
+                        name = data.get("isp") or data.get("org") or data.get("as") or ""
+                        _IP_ISP_CACHE[ip] = (name, now)
+                        return name
+    except Exception:
+        return ""
+    return ""
+
+
 def get_short_isp(isp: str) -> str:
     cleaned = re.sub(r"\b(PT\.?|CV\.?|Inc\.?|LLC|Ltd\.?|Pte\.?|tbk\.?|Indonesia|Nusantara|Corporation|Corp\.?)\b", "", isp, flags=re.IGNORECASE).strip(" ,.-")
     parts = [p for p in cleaned.split() if p]
@@ -2434,6 +2460,7 @@ def get_xray_online_ips(window_seconds: int = XRAY_ONLINE_WINDOW) -> dict[str, d
             continue
         # key perangkat -> (age, ip_terbaru)
         per_dev: dict[str, tuple[int, str]] = {}
+        entries: list[tuple[str, int]] = []
         last = None
         for item in user.get("ips", []) or []:
             seen = int(item.get("lastSeen", 0))
@@ -2442,7 +2469,10 @@ def get_xray_online_ips(window_seconds: int = XRAY_ONLINE_WINDOW) -> dict[str, d
                 continue
             if last is None or age < last:
                 last = age
-            norm = normalize_client_ip(item.get("ip", ""))
+            raw_ip = str(item.get("ip", ""))
+            if raw_ip and raw_ip not in ("127.0.0.1", "::1"):
+                entries.append((raw_ip, seen))
+            norm = normalize_client_ip(raw_ip)
             if not norm:
                 continue
             key, ip = norm
@@ -2454,6 +2484,7 @@ def get_xray_online_ips(window_seconds: int = XRAY_ONLINE_WINDOW) -> dict[str, d
                 "ips": {ip for _, ip in per_dev.values()},
                 "count": len(per_dev),
                 "last": last,
+                "entries": sorted(entries, key=lambda x: x[1]),
             }
     return result
 

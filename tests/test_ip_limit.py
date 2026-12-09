@@ -45,6 +45,18 @@ async def fake_remz(sid, pw):
     calls.append(("zivpn_rem", sid))
 
 
+async def fake_isp(ip):
+    return "PT Test ISP"
+
+
+async def fake_isp_info():
+    return ("Jakarta", "PT Test ISP")
+
+
+sch.get_ip_isp = fake_isp
+sch.get_isp_info = fake_isp_info
+
+
 async def fake_kick_xray(uname):
     calls.append(("xray_kick", uname))
 
@@ -94,10 +106,7 @@ def row(uname):
 
 async def main():
     bot = FakeBot()
-    # strike 1 & 2: belum boleh kunci (anti false-positive 3 cek berturut)
-    await sch.enforce_ip_limits(bot)
-    assert row("t-ssh")[0] == 0, row("t-ssh")  # skor 1: peringatan saja
-    calls.clear()
+    # Pelanggaran langsung dikunci (tanpa peringatan) + notif multi-login.
     await sch.enforce_ip_limits(bot)
     lock_ssh, lock_until_ssh, viol_ssh = row("t-ssh")
     assert lock_ssh == 1, row("t-ssh")
@@ -106,8 +115,8 @@ async def main():
     assert ("ssh_lock", "t-ssh", True) in calls
     assert row("t-vless")[0] == 1, row("t-vless")
     assert ("xray_sync", 1) in calls
-    assert sum("Peringatan Limit IP" in m[1] for m in bot.msgs) >= 2, bot.msgs
-    assert sum("Dikunci Sementara" in m[1] for m in bot.msgs) >= 2, bot.msgs
+    assert sum("Multi Login" in m[1] for m in bot.msgs) >= 2, bot.msgs
+    assert sum("Lock - " in m[1] for m in bot.msgs) >= 2, bot.msgs
 
     # uji flapping: over, under, over, over, over -> skor 3 -> terkunci
     import bot.scheduler as _s

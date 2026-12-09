@@ -7,6 +7,7 @@ import html
 import re
 import asyncio
 import subprocess
+import psutil
 import datetime
 import asyncio
 import datetime
@@ -16,7 +17,7 @@ from aiogram import Bot
 from aiogram.types import BotCommand, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
 from .config import DB_PATH, ADMIN_ID, now_wib
 from .db import (
-    get_setting, get_servers_with_usage, add_log
+    get_setting, get_servers_with_usage, add_log, get_server_by_id
 )
 from .system_manager import (
     refresh_all_servers_live_stats,
@@ -24,6 +25,7 @@ from .system_manager import (
     remove_zivpn_on_server, add_zivpn_on_server,
     generate_portable_backup_sh, format_bytes_human, run_auto_heal_and_monitor,
     get_ssh_active_sessions, get_xray_sessions, get_xray_online_ips, get_zivpn_online_ips,
+    get_ip_isp, get_isp_info,
 )
 from .db import get_effective_limit_ip
 
@@ -68,10 +70,85 @@ async def _periodic_auto_heal_loop(bot: Bot):
 
 IPLIMIT_PREFIX = "IPLIMIT:"
 # Jumlah cek berturut-turut yang harus melebihi limit sebelum dikunci (×60s).
-IP_GUARD_STRIKES = 2
+IP_GUARD_STRIKES = 1
 # Jeda verifikasi setelah user Xray/zivpn dicabut: kalau masih online, service direstart.
 KICK_VERIFY_DELAY = 10
 _over_score: dict[int, int] = {}
+# acc_id -> (chat_id, message_id, teks_notif) supaya baris "Open -" bisa ditambahkan.
+_lock_msgs: dict[int, tuple[int, int, str]] = {}
+
+
+def _fmt_clock(ts: float | datetime.datetime | None) -> str:
+    if ts is None:
+        return "-"
+    if isinstance(ts, (int, float)):
+        ts = datetime.datetime.fromtimestamp(ts)
+    return ts.strftime("%H:%M:%S")
+
+
+def _pid_start_ts(pid: int) -> float | None:
+    try:
+        return psutil.Process(pid).create_time()
+    except Exception:
+        return None
+
+
+async def _multi_login_report(acc_type: str, uname: str, sid: int,
+                              ssh_map: dict, xray_api: dict) -> str:
+    """Notifikasi multi-login: DOMAIN/ISP, daftar waktu+IP, lalu Lock/Open."""
+    srv = await get_server_by_id(sid)
+    domain = (srv or {}).get("domain") or DOMAIN
+    rows: list[tuple[float, str]] = []
+    if acc_type == "ssh":
+        for pid, ip in ssh_map.get(uname, []):
+            rows.append((_pid_start_ts(pid) or time.time(), ip))
+    else:
+        for ip, seen in (xray_api.get(uname) or {}).get("entries", []):
+            rows.append((float(seen), ip))
+    rows.sort()
+    isp = ""
+    for _, ip in reversed(rows):
+        isp = await get_ip_isp(ip)
+        if isp:
+            break
+    if not isp:
+        try:
+            _, isp = await get_isp_info()
+        except Exception:
+            isp = ""
+    lines = [
+        f"DOMAIN : {domain}",
+        f"ISP    : {isp or '-'}",
+        f"Multi Login {acc_type.upper()}",
+        f"✓ {uname}",
+    ]
+    for ts, ip in rows:
+        lines.append(f"{_fmt_clock(ts)} {ip}")
+    return "\n".join(lines)
+
+
+async def _send_lock_notice(bot, acc_id, chat_id, text):
+    """Kirim notif multi-login, simpan id pesan agar bisa ditambah 'Open -'."""
+    try:
+        msg = await bot.send_message(chat_id=chat_id, text=text)
+        _lock_msgs[acc_id] = (chat_id, msg.message_id, text)
+    except Exception:
+        pass
+
+
+async def _append_open_line(bot, acc_id):
+    ref = _lock_msgs.pop(acc_id, None)
+    if not ref:
+        return
+    chat_id, msg_id, text = ref
+    new_text = f"{text}\nOpen - {now_wib().strftime('%H:%M:%S')}"
+    try:
+        await bot.edit_message_text(chat_id=chat_id, message_id=msg_id, text=new_text)
+    except Exception:
+        try:
+            await bot.send_message(chat_id=chat_id, text=f"Open - {now_wib().strftime('%H:%M:%S')}")
+        except Exception:
+            pass
 
 
 async def _kick_zivpn():
@@ -164,13 +241,13 @@ async def enforce_ip_limits(bot: Bot) -> None:
             else:
                 await sync_xray_by_server(sid)
             try:
-                await bot.send_message(
-                    chat_id=tg_id,
-                    text=(f"🔓 <b>Akun Dibuka Kembali</b>\n\n"
-                          f"• <b>Akun:</b> <code>{html.escape(uname)}</code> ({acc_type.upper()})\n"
-                          f"Masa hukuman selesai. Silakan login lagi, dan patuhi limit "
-                          f"<code>{eff} IP</code>."),
-                )
+                if acc_id in _lock_msgs:
+                    await _append_open_line(bot, acc_id)
+                else:
+                    await bot.send_message(
+                        chat_id=tg_id,
+                        text=f"Open - {now_wib().strftime('%H:%M:%S')}",
+                    )
             except Exception:
                 pass
             continue
@@ -202,19 +279,6 @@ async def enforce_ip_limits(bot: Bot) -> None:
             pass
         # Anti false-positive: hanya kunci bila melebihi limit beberapa cek berturut.
         _over_score[acc_id] = _over_score.get(acc_id, 0) + 1
-        if _over_score[acc_id] == 1:
-            # Peringatan dulu; kunci baru setelah beberapa cek berturut.
-            try:
-                await bot.send_message(
-                    chat_id=tg_id,
-                    text=(f"⚠️ <b>Peringatan Limit IP</b>\n\n"
-                          f"• <b>Akun:</b> <code>{html.escape(uname)}</code> ({acc_type.upper()})\n"
-                          f"• <b>Terdeteksi:</b> {used} IP | <b>Limit:</b> {eff} IP\n\n"
-                          f"Putuskan koneksi di perangkat lain. Akun dikunci sementara "
-                          f"bila masih melebihi limit pada pemeriksaan berikutnya."),
-                )
-            except Exception:
-                pass
         if _over_score[acc_id] < IP_GUARD_STRIKES:
             continue
 
@@ -250,15 +314,14 @@ async def enforce_ip_limits(bot: Bot) -> None:
             await sync_xray_by_server(sid)
             await _kick_xray(uname)
         try:
-            await bot.send_message(
-                chat_id=tg_id,
-                text=(f"🚫 <b>Akun Dikunci Sementara</b>\n\n"
-                      f"• <b>Akun:</b> <code>{html.escape(uname)}</code> ({acc_type.upper()})\n"
-                      f"• <b>Terpakai:</b> {used} IP dari limit <code>{eff} IP</code>\n"
-                      f"• <b>Durasi:</b> {dur_min} menit\n\n"
-                      f"Putuskan koneksi di perangkat lain, akun aktif otomatis setelah "
-                      f"{until.strftime('%H:%M')} WIB."),
-            )
+            _text = await _multi_login_report(acc_type, uname, sid, ssh_map, xray_api)
+            _text += f"\nLock - {now_wib().strftime('%H:%M:%S')}"
+            await _send_lock_notice(bot, acc_id, tg_id, _text)
+            if ADMIN_ID and ADMIN_ID != tg_id:
+                try:
+                    await bot.send_message(chat_id=ADMIN_ID, text=_text)
+                except Exception:
+                    pass
         except Exception:
             pass
 
