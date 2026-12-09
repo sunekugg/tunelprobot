@@ -75,7 +75,7 @@ IP_GUARD_STRIKES = 1
 AUTO_DELETE = os.environ.get("EXPIRED_AUTO_DELETE", "1").lower() not in ("0", "false", "no")
 
 EXPIRED_TITLES = {
-    "ssh": "SSH/Dropbear/OpenVPN Account Expired",
+    "ssh": "SSH/Dropbear Account Expired",
     "vless": "VLESS Account Expired",
     "vmess": "VMess Account Expired",
     "trojan": "Trojan Account Expired",

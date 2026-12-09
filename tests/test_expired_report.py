@@ -24,7 +24,7 @@ async def main():
     assert captured, "tidak ada pesan"
     for m in captured:
         assert len(m) < 4096, len(m)
-        assert "<blockquote>SSH/Dropbear/OpenVPN Account Expired</blockquote>" in m
+        assert "<blockquote>SSH/Dropbear Account Expired</blockquote>" in m
         assert m.startswith("<pre>DOMAIN : "), m[:40]
         assert "ISP    : " in m
     assert sum("Total : 30" in m for m in captured) == 1, "Total harus sekali (pesan terakhir)"

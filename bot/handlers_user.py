@@ -1343,7 +1343,7 @@ async def cb_my_accounts(call: CallbackQuery, state: FSMContext):
 
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         async with db.execute(
-            "SELECT id, acc_type, username, expired_at, is_locked, COALESCE(server_id, 1), COALESCE(quota_gb, 0), COALESCE(used_bytes, 0), COALESCE(speed_mbps, 0) FROM accounts WHERE tg_id = ? ORDER BY id DESC",
+            "SELECT id, acc_type, username, expired_at, is_locked, COALESCE(server_id, 1), COALESCE(quota_gb, 0), COALESCE(used_bytes, 0), COALESCE(speed_mbps, 0), COALESCE(limit_ip, -1) FROM accounts WHERE tg_id = ? ORDER BY id DESC",
             (uid,)
         ) as cur:
             rows = await cur.fetchall()
@@ -1359,12 +1359,13 @@ async def cb_my_accounts(call: CallbackQuery, state: FSMContext):
 
     ssh_online = get_ssh_active_sessions()
     xray_dev = get_xray_devices(120)
-    lim_ip = await get_effective_limit_ip(uid)
-    lim_str = "♾" if lim_ip == 0 else str(lim_ip)
 
     lines = ["📋 <b>Daftar Akun Aktif Anda:</b>\n"]
     buttons = []
-    for idx, (acc_id, acc_type, uname, exp, is_locked, sid, q_gb, u_bytes, spd) in enumerate(rows, 1):
+    for idx, (acc_id, acc_type, uname, exp, is_locked, sid, q_gb, u_bytes, spd, acc_lim) in enumerate(rows, 1):
+        # Limit IP per akun (bisa diubah admin); fallback ke limit user/global.
+        lim_ip = await get_effective_limit_ip(uid, acc_lim)
+        lim_str = "♾" if lim_ip == 0 else str(lim_ip)
         srv_name = srv_map.get(int(sid), f"Server #{sid}")
         if acc_type == "ssh":
             ip_list = [ip for _, ip in ssh_online.get(uname, [])]
