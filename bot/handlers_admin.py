@@ -728,7 +728,7 @@ async def cb_adm_online(call: CallbackQuery):
         else:
             s = xray_api.get(uname)
             if s:
-                used = len(s["ips"])
+                used = s.get("count", len(s["ips"]))
                 ago = s.get("last")
             metric = "IP"
         online = used > 0

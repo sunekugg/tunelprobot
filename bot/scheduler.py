@@ -152,7 +152,8 @@ async def enforce_ip_limits(bot: Bot) -> None:
         else:
             # ips_now = prefix jaringan yang aktif 90 detik terakhir; IP seluler
             # yang berganti saat reconnect tidak dihitung sebagai perangkat baru.
-            used = len(xray_api.get(uname, {}).get("ips", ()))
+            _xr = xray_api.get(uname) or {}
+            used = _xr.get("count", len(_xr.get("ips", ())))
         if used <= eff:
             _over_strikes.pop(acc_id, None)
             continue

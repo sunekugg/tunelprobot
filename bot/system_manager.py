@@ -2386,12 +2386,14 @@ def _decode_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None
     return addr
 
 
-def normalize_client_ip(raw: str) -> str | None:
-    """Kunci identitas perangkat dari IP klien, atau None kalau tak dihitung.
+def normalize_client_ip(raw: str) -> tuple[str, str] | None:
+    """(kunci_perangkat, ip_apa_adanya) dari IP klien, atau None kalau diabaikan.
 
     - loopback / unspecified → None
     - rentang Cloudflare (edge, bukan HP) → None
-    - IPv4 → alamat apa adanya; IPv6 → prefix /64 (alamat HP berganti terus)
+    - IPv4 → kunci /16 (operator seluler mengganti IP tiap koneksi, mis.
+      175.158.221.177 → 175.158.221.194, tapi pool tetap sama)
+    - IPv6 → kunci /64, dan IPv4-mapped dibuka jadi IPv4
     """
     addr = _decode_ip(raw)
     if addr is None or addr.is_loopback or addr.is_unspecified:
@@ -2399,9 +2401,8 @@ def normalize_client_ip(raw: str) -> str | None:
     for net in _CLOUDFLARE_NETS:
         if addr.version == net.version and addr in net:
             return None
-    if addr.version == 6:
-        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
-    return str(addr)
+    bits = 16 if addr.version == 4 else 64
+    return str(ipaddress.ip_network(f"{addr}/{bits}", strict=False)), str(addr)
 
 
 def get_xray_online_ips(window_seconds: int = XRAY_ONLINE_WINDOW) -> dict[str, dict] | None:
@@ -2431,20 +2432,29 @@ def get_xray_online_ips(window_seconds: int = XRAY_ONLINE_WINDOW) -> dict[str, d
         email = user.get("email")
         if not email:
             continue
-        ips: set[str] = set()
+        # key perangkat -> (age, ip_terbaru)
+        per_dev: dict[str, tuple[int, str]] = {}
         last = None
         for item in user.get("ips", []) or []:
             seen = int(item.get("lastSeen", 0))
             age = now - seen
             if age < 0 or age > window_seconds:
                 continue
-            key = normalize_client_ip(item.get("ip", ""))
-            if key:
-                ips.add(key)
             if last is None or age < last:
                 last = age
-        if ips or last is not None:
-            result[email] = {"ips": ips, "last": last or 0}
+            norm = normalize_client_ip(item.get("ip", ""))
+            if not norm:
+                continue
+            key, ip = norm
+            cur = per_dev.get(key)
+            if cur is None or age < cur[0]:
+                per_dev[key] = (age, ip)
+        if last is not None:
+            result[email] = {
+                "ips": {ip for _, ip in per_dev.values()},
+                "count": len(per_dev),
+                "last": last,
+            }
     return result
 
 
