@@ -2990,8 +2990,8 @@ async def cmd_start(message: Message, state: FSMContext | None = None, command: 
         except Exception:
             pass
 
-    # --- Referral: tangkap ?start=ref_<id> SEBELUM _ensure_user_db memasukkan user ---
-    ref_code = (command.args or "") if command else ""
+    # --- Referral dinonaktifkan (menu & pencatatan undangan dihapus) ---
+    ref_code = ""  # noqa: referral feature removed
     referral_notice = ""
     if ref_code:
         ok_ref = await try_register_referral(uid, ref_code)

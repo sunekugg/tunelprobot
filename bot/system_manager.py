@@ -1516,8 +1516,8 @@ async def send_account_topic_notification(
         srv = await get_server_by_id(server_id)
         s_dom = srv["domain"] if srv else DOMAIN
 
-        # Username akun ditampilkan utuh (tidak disensor).
-        display_uname = username
+        # Username disensor 2 karakter terakhir (privacy di grup).
+        display_uname = (username[:-2] + "**") if len(username) > 5 else username
         # Baris Pengguna: cukup tag @username (klikable), tanpa nama/profil.
         # Bila user tak punya @username, pakai text-mention agar tetap bisa
         # di-tag tanpa menampilkan nama profilnya.
