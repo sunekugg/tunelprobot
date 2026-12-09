@@ -694,10 +694,11 @@ async def cb_adm_del_all_confirm(call: CallbackQuery):
     await call.answer(f"🗑 Seluruh {len(rows)} akun berhasil dihapus bersih!", show_alert=True)
     await _render_admin_home(call)
 
-@router.callback_query(F.data == "adm_online")
+@router.callback_query(F.data.in_({"adm_online", "adm_online_all"}))
 async def cb_adm_online(call: CallbackQuery):
     if not await _guard_admin(call):
         return
+    show_offline = call.data == "adm_online_all"
     ssh_map = get_ssh_active_sessions()
     zivpn_ips = get_zivpn_online_ips()
     # Xray: sumber utama Stats API (IP asli + lastSeen), fallback access.log.
@@ -734,6 +735,14 @@ async def cb_adm_online(call: CallbackQuery):
         online = used > 0
         if online:
             online_count += 1
+        if used > 1:
+            try:
+                _ips = sorted((xray_api.get(uname) or {}).get("ips", []))[:15]
+                with open("/var/log/ip-limit-debug.log", "a") as _f:
+                    _f.write(f"{now_wib().strftime('%Y-%m-%d %H:%M:%S')} PANEL {acc_type} {uname} "
+                             f"used={used} limit={eff_lim} ips={_ips}\n")
+            except Exception:
+                pass
         if is_locked:
             badge, rank = "🔒 Terkunci", 0
         elif online:
@@ -750,8 +759,8 @@ async def cb_adm_online(call: CallbackQuery):
         elif acc_type == "ssh" and online:
             ips = {ip for _, ip in ssh_map.get(uname, []) if ip not in ("127.0.0.1", "::1")}
             extra = f" | IP {', '.join(sorted(ips))}" if ips else ""
-        # Hanya akun online/terkunci yang ditampilkan; akun offline disembunyikan.
-        if not (online or is_locked):
+        # Default: hanya online/terkunci. Tombol "Tampilkan Offline" membuka semua.
+        if not (online or is_locked or show_offline):
             continue
         entries.append((rank, f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n"
                               f"  └ {badge} {count_txt}{extra}"))
@@ -767,7 +776,10 @@ async def cb_adm_online(call: CallbackQuery):
         lines.extend(bodies)
 
     lines.append(f"\n<i>Total online: {online_count} akun</i>")
-    btns.append([InlineKeyboardButton(text="🔄 Refresh", callback_data="adm_online"), InlineKeyboardButton(text="🔓 Unlock Semua", callback_data="adm_unlock_all")])
+    toggle_txt = "🟢 Online Saja" if show_offline else "🔴 Tampilkan Offline"
+    toggle_cb = "adm_online" if show_offline else "adm_online_all"
+    btns.append([InlineKeyboardButton(text="🔄 Refresh", callback_data=call.data), InlineKeyboardButton(text=toggle_txt, callback_data=toggle_cb)])
+    btns.append([InlineKeyboardButton(text="🔓 Unlock Semua", callback_data="adm_unlock_all")])
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin_panel")])
     await _safe_edit(call, "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
     await call.answer()

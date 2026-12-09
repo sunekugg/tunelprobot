@@ -4,11 +4,13 @@ class CreateXrayFSM(StatesGroup):
     proto = State()
     remark = State()
     duration = State()
+    limit_ip = State()
 
 class CreateSSHFSM(StatesGroup):
     username = State()
     password = State()
     duration = State()
+    limit_ip = State()
     confirm = State()
 
 class CreateZivpnFSM(StatesGroup):

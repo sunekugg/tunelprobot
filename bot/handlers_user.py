@@ -56,6 +56,90 @@ async def _duration_choice_for(uid: int, state: FSMContext) -> str:
     return await get_effective_duration(uid)
 
 
+def _limit_ip_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="♾ Unlimited", callback_data="create_limit:0"),
+         InlineKeyboardButton(text="1 IP", callback_data="create_limit:1")],
+        [InlineKeyboardButton(text="2 IP", callback_data="create_limit:2"),
+         InlineKeyboardButton(text="3 IP", callback_data="create_limit:3")],
+        [InlineKeyboardButton(text="✏️ Input Manual", callback_data="create_limit:manual")],
+        [InlineKeyboardButton(text="❌ Batal", callback_data="cancel_fsm:menu_main")],
+    ])
+
+
+async def _ask_limit_ip(state: FSMContext, call: CallbackQuery, act: str, dur_lbl: str) -> None:
+    """Langkah limit IP — hanya untuk owner / admin terbatas saat membuat akun."""
+    data = await state.get_data()
+    s_name = data.get("server_name", "Server")
+    s_dom = data.get("server_domain", DOMAIN)
+    if act == "create_ssh":
+        await state.set_state(CreateSSHFSM.limit_ip)
+    else:
+        await state.set_state(CreateXrayFSM.limit_ip)
+    proto = (act or "").replace("create_xray_", "").upper() or "VLESS"
+    title = "SSH" if act == "create_ssh" else proto
+    text = (f"🔐 <b>Buat Akun {title} — {html.escape(s_name)} ({html.escape(s_dom)})</b>\n\n"
+            f"⏳ Durasi: <code>{dur_lbl}</code>\n\n"
+            "Langkah 1/3: pilih <b>Limit IP</b> akun ini (0 = Unlimited):")
+    await _safe_edit(call, text, reply_markup=_limit_ip_kb())
+
+
+async def _prompt_identity_step(state: FSMContext, call: CallbackQuery | None, message: Message | None = None) -> None:
+    """Lanjut ke input username/remarks setelah limit IP dipilih."""
+    data = await state.get_data()
+    act = data.get("create_action", "")
+    dur_lbl = "Unlimited" if (data.get("duration") or "") == "unlimited" else (data.get("duration") or "default")
+    lim = int(data.get("limit_ip", -1))
+    lim_lbl = "Unlimited" if lim == 0 else f"{lim} IP"
+    s_name = data.get("server_name", "Server")
+    s_dom = data.get("server_domain", DOMAIN)
+    if act == "create_ssh":
+        await state.set_state(CreateSSHFSM.username)
+        text = (f"🔑 <b>Buat Akun SSH — {html.escape(s_name)} ({html.escape(s_dom)})</b>\n\n"
+                f"⏳ Durasi: <code>{dur_lbl}</code> | 🔢 Limit IP: <code>{lim_lbl}</code>\n\n"
+                "Langkah 2/3: Masukkan <b>Username SSH</b> (a-z0-9, 3-16 karakter):")
+    else:
+        proto = (act or "").replace("create_xray_", "").upper() or "VLESS"
+        await state.set_state(CreateXrayFSM.remark)
+        text = (f"🔐 <b>Buat Akun {proto} — {html.escape(s_name)} ({html.escape(s_dom)})</b>\n\n"
+                f"⏳ Durasi: <code>{dur_lbl}</code> | 🔢 Limit IP: <code>{lim_lbl}</code>\n\n"
+                "Langkah 2/3: Masukkan nama akun (<b>remarks</b>): a-z0-9, 3-16 karakter:")
+    if call is not None:
+        await _safe_edit(call, text, reply_markup=cancel_kb())
+    else:
+        await message.answer(text, reply_markup=cancel_kb())
+
+
+@router.callback_query(F.data.startswith("create_limit:"))
+async def cb_create_limit(call: CallbackQuery, state: FSMContext):
+    uid = call.from_user.id
+    if not await is_user_admin(uid):
+        await call.answer("⛔ Hanya Administrator!", show_alert=True)
+        return
+    val = (call.data or "").split(":", 1)[1]
+    if val == "manual":
+        await _safe_edit(call, "✏️ Ketik <b>Limit IP</b> akun (angka 1-100, atau <code>0</code> untuk Unlimited):", reply_markup=cancel_kb())
+        await call.answer()
+        return
+    await state.update_data(limit_ip=int(val))
+    await call.answer(f"✅ Limit IP: {'Unlimited' if val == '0' else val + ' IP'}")
+    await _prompt_identity_step(state, call)
+
+
+@router.message(CreateXrayFSM.limit_ip)
+@router.message(CreateSSHFSM.limit_ip)
+async def fsm_limit_ip_manual(message: Message, state: FSMContext):
+    if not await is_user_admin(message.from_user.id):
+        await state.clear()
+        return
+    txt = (message.text or "").strip()
+    if not txt.isdigit() or int(txt) > 100:
+        await message.answer("❌ Masukkan angka 0-100 (0 = Unlimited):", reply_markup=cancel_kb())
+        return
+    await state.update_data(limit_ip=int(txt))
+    await _prompt_identity_step(state, None, message)
+
+
 @router.callback_query(F.data.startswith("create_duration:"))
 async def cb_create_duration(call: CallbackQuery, state: FSMContext):
     if not await is_user_admin(call.from_user.id):
@@ -81,11 +165,10 @@ async def cb_create_duration(call: CallbackQuery, state: FSMContext):
                 f"⏳ Durasi: <code>{dur_lbl}</code>\n\n"
                 "Masukkan <b>Password / Key ZiVPN</b>:\n"
                 "• Hanya huruf & angka (a-z0-9), 3-64 karakter")
-    elif act == "create_ssh":
-        await state.set_state(CreateSSHFSM.username)
-        text = (f"🔑 <b>Buat Akun SSH — {html.escape(s_name)} ({html.escape(s_dom)})</b>\n\n"
-                f"⏳ Durasi: <code>{dur_lbl}</code>\n\n"
-                "Langkah 1/2: Masukkan <b>Username SSH</b> (a-z0-9, 3-16 karakter):")
+    elif act == "create_ssh" or act.startswith("create_xray_"):
+        await call.answer("✅ Durasi dipilih.")
+        await _ask_limit_ip(state, call, act, dur_lbl)
+        return
     else:
         proto = (act or "").replace("create_xray_", "").upper() or "VLESS"
         await state.set_state(CreateXrayFSM.remark)
@@ -119,11 +202,11 @@ async def fsm_create_duration_manual(message: Message, state: FSMContext):
         await state.set_state(CreateZivpnFSM.password)
         await message.answer("Masukkan <b>Password / Key ZiVPN</b> (huruf & angka, 3-64 karakter):", reply_markup=cancel_kb())
     elif act == "create_ssh":
-        await state.set_state(CreateSSHFSM.username)
-        await message.answer("Masukkan <b>Username SSH</b> (huruf kecil & angka, 3-16 karakter):", reply_markup=cancel_kb())
+        await state.set_state(CreateSSHFSM.limit_ip)
+        await message.answer("🔢 Ketik <b>Limit IP</b> akun (1-100, atau <code>0</code> untuk Unlimited):", reply_markup=cancel_kb())
     else:
-        await state.set_state(CreateXrayFSM.remark)
-        await message.answer("Masukkan <b>remarks</b> akun (huruf kecil & angka, 3-16 karakter):", reply_markup=cancel_kb())
+        await state.set_state(CreateXrayFSM.limit_ip)
+        await message.answer("🔢 Ketik <b>Limit IP</b> akun (1-100, atau <code>0</code> untuk Unlimited):", reply_markup=cancel_kb())
 
 
 async def _build_user_header(tg_id: int) -> str:
@@ -420,7 +503,8 @@ async def fsm_xray_remark(message: Message, state: FSMContext):
     created_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
     exp_str = (now_dt + td).strftime("%Y-%m-%d %H:%M:%S") if td else "Unlimited"
     exp_disp = format_expired_display(exp_str)
-    lim_ip = await get_effective_limit_ip(uid)
+    chosen_lim = int(data.get("limit_ip", -1))
+    lim_ip = chosen_lim if chosen_lim >= 0 else await get_effective_limit_ip(uid)
     # Speed default akun = speed batas VPS tujuan (per-server), fallback ke setting global.
     srv_row = await get_server_by_id(sid)
     def_q = float(await get_setting("default_quota_gb") or 0)
@@ -428,8 +512,8 @@ async def fsm_xray_remark(message: Message, state: FSMContext):
 
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         await db.execute(
-            "INSERT INTO accounts (tg_id, acc_type, username, password_or_uuid, expired_at, limit_ip, created_at, server_id, quota_gb, speed_mbps) VALUES (?, ?, ?, ?, ?, -1, ?, ?, ?, ?)",
-            (uid, proto, remark, u_uuid, exp_str, created_str, sid, def_q, def_spd)
+            "INSERT INTO accounts (tg_id, acc_type, username, password_or_uuid, expired_at, limit_ip, created_at, server_id, quota_gb, speed_mbps) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (uid, proto, remark, u_uuid, exp_str, chosen_lim, created_str, sid, def_q, def_spd)
         )
         await db.commit()
 
@@ -528,7 +612,8 @@ async def cb_confirm_ssh(call: CallbackQuery, state: FSMContext):
     created_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
     exp_str = (now_dt + td).strftime("%Y-%m-%d %H:%M:%S") if td else "Unlimited"
     exp_disp = format_expired_display(exp_str)
-    lim_ip = await get_effective_limit_ip(uid)
+    chosen_lim = int(data.get("limit_ip", -1))
+    lim_ip = chosen_lim if chosen_lim >= 0 else await get_effective_limit_ip(uid)
     # Speed default akun = speed batas VPS tujuan (per-server), fallback ke setting global.
     srv_row = await get_server_by_id(sid)
     def_q = float(await get_setting("default_quota_gb") or 0)
@@ -540,8 +625,8 @@ async def cb_confirm_ssh(call: CallbackQuery, state: FSMContext):
 
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         await db.execute(
-            "INSERT INTO accounts (tg_id, acc_type, username, password_or_uuid, expired_at, limit_ip, created_at, server_id, quota_gb, speed_mbps) VALUES (?, 'ssh', ?, ?, ?, -1, ?, ?, ?, ?)",
-            (uid, uname, pwd_val, exp_str, created_str, sid, def_q, def_spd)
+            "INSERT INTO accounts (tg_id, acc_type, username, password_or_uuid, expired_at, limit_ip, created_at, server_id, quota_gb, speed_mbps) VALUES (?, 'ssh', ?, ?, ?, ?, ?, ?, ?, ?)",
+            (uid, uname, pwd_val, exp_str, chosen_lim, created_str, sid, def_q, def_spd)
         )
         await db.commit()
 
