@@ -121,6 +121,7 @@ async def init_db():
         for alter_sql in [
             "ALTER TABLE users ADD COLUMN custom_quota_window TEXT DEFAULT ''",
             "ALTER TABLE users ADD COLUMN admin_role TEXT DEFAULT 'full'",
+            "ALTER TABLE users ADD COLUMN admin_until TEXT DEFAULT ''",
             "ALTER TABLE users ADD COLUMN referred_by INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN ref_rewarded INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN bonus_create INTEGER DEFAULT 0",
@@ -293,9 +294,20 @@ async def is_user_admin(tg_id: int) -> bool:
     if tg_id == ADMIN_ID:
         return True
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
-        async with db.execute("SELECT is_admin FROM users WHERE tg_id = ?", (tg_id,)) as cur:
+        async with db.execute(
+            "SELECT is_admin, COALESCE(admin_until, '') FROM users WHERE tg_id = ?", (tg_id,)
+        ) as cur:
             row = await cur.fetchone()
-            return bool(row and row[0] == 1)
+    if not row or row[0] != 1:
+        return False
+    until = str(row[1] or "").strip()
+    if until:
+        try:
+            if datetime.datetime.now() >= datetime.datetime.strptime(until, "%Y-%m-%d %H:%M:%S"):
+                return False  # masa jabatan admin habis
+        except Exception:
+            pass
+    return True
 
 async def has_panel_access(tg_id: int) -> bool:
     """Akses Panel Admin: hanya ADMIN_ID / ADMIN_IDS / admin_role='full'."""
@@ -308,19 +320,29 @@ async def has_panel_access(tg_id: int) -> bool:
             row = await cur.fetchone()
     return bool(row and row[0] == 1 and row[1] == "full")
 
-async def set_admin_role(tg_id: int, role: str) -> None:
-    """role: 'full' | 'limited' | '' ('' = cabut status admin)."""
+async def set_admin_role(tg_id: int, role: str, admin_until: str | None = None) -> None:
+    """role: 'full' | 'limited' | '' ('' = cabut status admin).
+
+    `admin_until` (ISO 'YYYY-MM-DD HH:MM:SS') = masa jabatan admin terbatas;
+    '' berarti tanpa batas. Diabaikan untuk role ''.
+    """
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         if role:
             await db.execute(
                 "INSERT OR IGNORE INTO users (tg_id, username, full_name) VALUES (?, '', '')", (tg_id,)
             )
-            await db.execute(
-                "UPDATE users SET is_admin = 1, admin_role = ? WHERE tg_id = ?", (role, tg_id)
-            )
+            if admin_until is not None:
+                await db.execute(
+                    "UPDATE users SET is_admin = 1, admin_role = ?, admin_until = ? WHERE tg_id = ?",
+                    (role, admin_until, tg_id),
+                )
+            else:
+                await db.execute(
+                    "UPDATE users SET is_admin = 1, admin_role = ? WHERE tg_id = ?", (role, tg_id)
+                )
         else:
             await db.execute(
-                "UPDATE users SET is_admin = 0, admin_role = '' WHERE tg_id = ?", (tg_id,)
+                "UPDATE users SET is_admin = 0, admin_role = '', admin_until = '' WHERE tg_id = ?", (tg_id,)
             )
         await db.commit()
 
@@ -329,7 +351,7 @@ async def list_admins() -> list[dict]:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT tg_id, COALESCE(username, '') AS username, COALESCE(full_name, '') AS full_name, "
-            "COALESCE(admin_role, 'full') AS admin_role, COALESCE(custom_duration, '') AS custom_duration "
+            "COALESCE(admin_role, 'full') AS admin_role, COALESCE(admin_until, '') AS admin_until "
             "FROM users WHERE is_admin = 1 ORDER BY admin_role ASC, tg_id ASC"
         ) as cur:
             return [dict(r) for r in await cur.fetchall()]

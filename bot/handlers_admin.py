@@ -1240,33 +1240,50 @@ async def fsm_adm_admin_add(message: Message, state: FSMContext):
     await state.update_data(pending_admin_id=tid)
     await state.set_state(AdminAddFSM.duration)
     await message.answer(
-        f"⏳ <b>Durasi akun untuk Admin Terbatas</b> <code>{tid}</code>\n\n"
-        "Pilih durasi default yang dipakai admin ini saat membuat akun:",
+        f"⏳ <b>Masa jabatan Admin Terbatas</b> <code>{tid}</code>\n\n"
+        "Pilih berapa lama ID ini menjadi admin (otomatis dicabut saat habis):",
         reply_markup=duration_picker_kb("adm_add_dur", "adm_users"),
     )
 
 async def _finalize_limited_admin(bot, actor_id: int, tid: int, dur_str: str):
-    """Simpan role limited + custom_duration, lalu konfirmasi ke admin."""
-    dur_store = "unlimited" if str(dur_str).strip() in ("0", "unlimited", "") else dur_str
-    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
-        await db.execute(
-            "INSERT OR IGNORE INTO users (tg_id, username, full_name) VALUES (?, '', '')", (tid,)
-        )
-        await db.execute("UPDATE users SET custom_duration = ? WHERE tg_id = ?", (dur_store, tid))
-        await db.commit()
-    await set_admin_role(tid, "limited")
-    await add_log(actor_id, "ADMIN_ADD", f"{tid} admin terbatas, durasi {dur_store}")
-    lbl = "Unlimited" if dur_store == "unlimited" else dur_store
+    """Simpan role limited + masa jabatan admin (admin_until), lalu konfirmasi."""
+    val = str(dur_str).strip().lower()
+    if val in ("0", "unlimited", ""):
+        until_str, lbl = "", "Tanpa batas (sampai dicabut)"
+    else:
+        td = parse_duration(val) or datetime.timedelta(days=30)
+        until_dt = now_wib() + td
+        until_str = until_dt.strftime("%Y-%m-%d %H:%M:%S")
+        lbl = f"s/d {until_dt.strftime('%d-%m-%Y %H:%M')} WIB"
+    await set_admin_role(tid, "limited", until_str)
+    await add_log(actor_id, "ADMIN_ADD", f"{tid} admin terbatas, jabatan {lbl}")
     await bot.send_message(
         chat_id=actor_id,
         text=(f"✅ <code>{tid}</code> sekarang <b>Admin Terbatas</b>.\n"
-              f"⏳ Durasi akun: <code>{html.escape(lbl)}</code>\n"
-              "Bisa buat akun unlimited & atur durasi, tanpa akses panel."),
+              f"⏳ Masa jabatan: <code>{html.escape(lbl)}</code>\n"
+              "Bisa buat akun unlimited & atur durasi akun, tanpa akses panel.\n"
+              "<i>Status admin otomatis dicabut saat masa jabatan habis.</i>"),
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="👑 Daftar Admin", callback_data="adm_admin_list")],
             [InlineKeyboardButton(text="⬅️ Kembali", callback_data="adm_users")],
         ]),
     )
+
+
+@router.callback_query(F.data.startswith("adm_admin_dur:"))
+async def cb_adm_admin_dur(call: CallbackQuery, state: FSMContext):
+    if not await _guard_admin(call):
+        return
+    tid = int((call.data or "").split(":", 1)[1])
+    await state.update_data(pending_admin_id=tid)
+    await state.set_state(AdminAddFSM.duration)
+    await _safe_edit(
+        call,
+        f"⏳ <b>Ubah masa jabatan Admin Terbatas</b> <code>{tid}</code>\n\n"
+        "Pilih berapa lama ID ini tetap menjadi admin:",
+        reply_markup=duration_picker_kb("adm_add_dur", f"adm_admin_list"),
+    )
+    await call.answer()
 
 
 @router.callback_query(F.data.startswith("adm_add_dur:"))
@@ -1323,12 +1340,26 @@ async def cb_adm_admin_list(call: CallbackQuery):
     btns = []
     for a in admins:
         role = "👑 Penuh" if a["admin_role"] == "full" else "🧑‍💻 Terbatas"
-        dur = (a.get("custom_duration") or "").strip()
-        dur_lbl = f" • ⏳ {dur}" if dur else ""
+        until = (a.get("admin_until") or "").strip()
+        dur_lbl = ""
+        if a["admin_role"] != "full":
+            if until:
+                try:
+                    d = datetime.datetime.strptime(until, "%Y-%m-%d %H:%M:%S")
+                    dur_lbl = f" • s/d {d.strftime('%d-%m-%Y %H:%M')}"
+                except Exception:
+                    dur_lbl = ""
+            else:
+                dur_lbl = " • ♾"
         btns.append([InlineKeyboardButton(
             text=f"{role} • {a['full_name'] or a['username'] or a['tg_id']} ({a['tg_id']}){dur_lbl}",
             callback_data=f"adm_admin_del:{a['tg_id']}",
         )])
+        if a["admin_role"] != "full":
+            btns.append([InlineKeyboardButton(
+                text=f"⏳ Ubah masa jabatan {a['tg_id']}",
+                callback_data=f"adm_admin_dur:{a['tg_id']}",
+            )])
     btns.append([InlineKeyboardButton(text="➕ Tambah Admin Terbatas", callback_data="adm_admin_add")])
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="adm_users")])
     await _safe_edit(

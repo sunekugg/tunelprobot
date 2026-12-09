@@ -17,7 +17,7 @@ from aiogram import Bot
 from aiogram.types import BotCommand, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, LinkPreviewOptions
 from .config import DB_PATH, ADMIN_ID, now_wib, DOMAIN
 from .db import (
-    get_setting, get_servers_with_usage, add_log, get_server_by_id
+    get_setting, get_servers_with_usage, add_log, get_server_by_id, set_admin_role
 )
 from .system_manager import (
     refresh_all_servers_live_stats,
@@ -415,10 +415,49 @@ async def _periodic_ip_guard_loop(bot: Bot):
         await asyncio.sleep(30)
 
 
+async def revoke_expired_admins(bot: Bot) -> None:
+    """Cabut status Admin Terbatas yang masa jabatannya sudah habis."""
+    now_str = now_wib().strftime("%Y-%m-%d %H:%M:%S")
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute(
+            "SELECT tg_id, COALESCE(admin_until,'') FROM users "
+            "WHERE is_admin = 1 AND COALESCE(admin_role,'') = 'limited' "
+            "AND COALESCE(admin_until,'') <> '' AND admin_until <= ?",
+            (now_str,),
+        ) as cur:
+            rows = await cur.fetchall()
+    for tg_id, until in rows:
+        await set_admin_role(int(tg_id), "")
+        await add_log(int(tg_id), "ADMIN_EXPIRED", f"Admin terbatas berakhir ({until})")
+        for chat in {ADMIN_ID, int(tg_id)} - {0}:
+            try:
+                await bot.send_message(
+                    chat_id=chat,
+                    text=("⏳ <b>Masa Jabatan Admin Berakhir</b>\n\n"
+                          f"• <b>ID:</b> <code>{tg_id}</code>\n"
+                          f"• <b>Berakhir:</b> <code>{html.escape(str(until))}</code>\n\n"
+                          "Status <b>Admin Terbatas</b> otomatis dicabut. "
+                          "Owner bisa menambahkannya lagi kapan saja."),
+                )
+            except Exception:
+                pass
+
+
+async def _periodic_admin_expiry_loop(bot: Bot):
+    await asyncio.sleep(120)
+    while True:
+        try:
+            await revoke_expired_admins(bot)
+        except Exception as e:
+            print(f"[ADMIN-EXPIRY LOOP ERROR] {e}")
+        await asyncio.sleep(300)
+
+
 async def scheduler_loop(bot: Bot):
     asyncio.create_task(_periodic_tg_auto_backup(bot))
     asyncio.create_task(_periodic_auto_heal_loop(bot))
     asyncio.create_task(_periodic_ip_guard_loop(bot))
+    asyncio.create_task(_periodic_admin_expiry_loop(bot))
     from .login_notifier import periodic_online_report_loop
     asyncio.create_task(periodic_online_report_loop(bot))
 

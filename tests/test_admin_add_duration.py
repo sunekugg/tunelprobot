@@ -80,19 +80,21 @@ async def main():
 
     ctx = FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=1, user_id=ACTOR))
     await ha.fsm_adm_admin_add(_Msg(str(TID)), ctx)
-    assert any("Durasi akun untuk Admin Terbatas" in m for m in msgs), msgs
+    assert any("Masa jabatan Admin Terbatas" in m for m in msgs), msgs
 
     await ha.cb_adm_add_dur(_Call("adm_add_dur:7d"), ctx)
     con = sqlite3.connect(TMP)
     row = con.execute(
-        "SELECT is_admin, admin_role, custom_duration FROM users WHERE tg_id = ?", (TID,)
+        "SELECT is_admin, admin_role, admin_until FROM users WHERE tg_id = ?", (TID,)
     ).fetchone()
     con.execute("DELETE FROM users WHERE tg_id = ?", (TID,))
     con.commit()
     con.close()
-    assert row == (1, "limited", "7d"), row
-    assert any("Durasi akun: <code>7d</code>" in m for m in msgs), msgs
-    print("OK: tambah admin terbatas + durasi (7d) tersimpan")
+    assert row and row[0] == 1 and row[1] == "limited", row
+    until = row[2]
+    assert until and until.startswith(str(__import__("datetime").date.today().year)), row
+    assert any("Masa jabatan" in m for m in msgs), msgs
+    print(f"OK: tambah admin terbatas + masa jabatan tersimpan ({until})")
 
 
 asyncio.run(main())
