@@ -719,12 +719,10 @@ async def cb_adm_online(call: CallbackQuery):
             sess = ssh_map.get(uname, [])
             n_pid = len(sess)
             if n_pid:
-                shown = ", ".join(f"<code>{pid}</code>" for pid, _ in sess[:6])
-                more = f" +{n_pid - 6}" if n_pid > 6 else ""
                 ips = {ip for _, ip in sess if ip not in ("127.0.0.1", "::1")}
                 ip_str = f" | IP {', '.join(sorted(ips))}" if ips else ""
                 # 1 PID dropbear = 1 sesi login = 1 HP/koneksi user.
-                detail = f"Login: <b>{n_pid} PID</b> ({shown}{more}){ip_str}"
+                detail = f"Login: <b>{n_pid} PID</b>{ip_str}"
             else:
                 detail = "Login: <b>0</b>"
             online = n_pid > 0
