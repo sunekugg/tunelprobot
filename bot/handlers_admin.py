@@ -754,7 +754,7 @@ async def cb_adm_online(call: CallbackQuery):
         if online or is_locked:
             online_count += 1
             lock_badge = " 🔒[TERKUNCI]" if is_locked else " 🟢[ONLINE]"
-            tail = f" / {lim_str}" if acc_type == "ssh" else ""
+            tail = f" | limit {lim_str}" if acc_type == "ssh" else ""
             entries.append(f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n  └ {lock_badge} | {detail}{tail}")
             btns.append([InlineKeyboardButton(text=f"⚙️ Kelola: {uname}", callback_data=f"adm_acc_detail:{acc_id}")])
 
