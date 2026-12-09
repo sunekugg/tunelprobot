@@ -2039,11 +2039,11 @@ def _read_ipmap() -> dict[str, dict]:
         return {}
 
 
-def _read_dropbear_auth_map() -> dict[str, tuple[str, str]]:
-    """Baca log dropbear (journal + auth.log/syslog fallback) → {pid_dropbear: (user, remote_ip)}.
+def _read_dropbear_auth_map(pids: set[str] | None = None) -> dict[str, tuple[str, str]]:
+    """Baca log dropbear (file log + journal + auth.log/syslog) → {pid_dropbear: (user, remote_ip)}.
 
-    Format journal: 'dropbear[168568]: [168568] Nov 09 05:16:40 Password auth succeeded for 'user' from 1.2.3.4:5678'
-    (ada timestamp & PID ganda). Pola: dropbear\\[(\\d+)\\]: .*Password auth succeeded for '([^']+)' from (\\S+)$
+    Format: '[1379996] Dec 09 09:22:04 Password auth succeeded for 'user' from 1.2.3.4:5678'
+    Kalau `pids` diisi, hanya PID kandidat yang dicari (grep) supaya tetap cepat.
     """
     pid_map: dict[str, tuple[str, str]] = {}
     ipmap = _read_ipmap()  # {port_ws_lokal: {ip, ts}} — sumber IP asli klien
@@ -2058,12 +2058,33 @@ def _read_dropbear_auth_map() -> dict[str, tuple[str, str]]:
                 return real
         return ip
 
-    # Sumber 1: journalctl -u dropbear (dropbear unit log ke journal, bukan auth.log)
-    # Format -o cat: "[290053] Nov 09 09:41:03 Password auth succeeded for 'u' from 1.2.3.4:5678"
-    #   atau format syslog: "host dropbear[290053]: ..." — tangani keduanya.
     pat = re.compile(
         r"(?:dropbear)?\[(\d+)\].*?Password auth succeeded for '([^']+)' from (\S+?)(?::(\d+))?\s*$"
     )
+
+    # Sumber 0: file log dropbear. Di sini unit dropbear jalan -EF dengan
+    # stdout/stderr ke /var/log/dropbear.log — journal-nya KOSONG, tanpa sumber
+    # ini peta PID→user selalu kosong dan panel "User Online" melaporkan 0.
+    # Kalau `pids` diberikan, grep hanya PID kandidat (log bisa puluhan MB).
+    db_log = os.environ.get("DROPBEAR_LOG", "/var/log/dropbear.log")
+    if os.path.exists(db_log):
+        try:
+            if pids:
+                alt = "|".join(re.escape(p) for p in pids)
+                cmd = ["grep", "-a", "-E", rf"\[({alt})\].*Password auth succeeded for", db_log]
+            else:
+                cmd = ["tail", "-n", "2000", db_log]
+            out = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, timeout=8)
+            for ln in out.splitlines():
+                m = pat.search(ln)
+                if m:
+                    pid_map[m.group(1)] = (m.group(2), resolve_ip(m.group(3), m.group(4)))
+        except Exception:
+            pass
+
+    # Sumber 1: journalctl -u dropbear (dropbear unit log ke journal, bukan auth.log)
+    # Format -o cat: "[290053] Nov 09 09:41:03 Password auth succeeded for 'u' from 1.2.3.4:5678"
+    #   atau format syslog: "host dropbear[290053]: ..." — tangani keduanya.
     try:
         out = subprocess.check_output(
             ["journalctl", "-u", "dropbear", "-n", "300", "--no-pager", "-o", "cat"],
@@ -2138,7 +2159,7 @@ def get_ssh_active_sessions() -> dict[str, list[tuple[int, str]]]:
     kali karena PID kebetulan ada di auth-log + ps sekaligus.
     """
     result: dict[str, list[tuple[int, str]]] = {}
-    db_map = _read_dropbear_auth_map()
+    db_map: dict[str, tuple[str, str]] = {}
     pid_user_map, ppid_children_map = _read_ps_user_maps()
     ipmap = _read_ipmap()  # baca sekali, dipakai berulang di loop
 
@@ -2157,34 +2178,41 @@ def get_ssh_active_sessions() -> dict[str, list[tuple[int, str]]]:
 
     try:
         out = subprocess.check_output(["ss", "-tnp"], text=True, stderr=subprocess.DEVNULL, timeout=5)
+        # Pass 1: kumpulkan socket login dropbear (LOCAL port 90/109/143 =
+        # listener dropbear yang menerima dari slowdns/ws-ssh). Koneksi outbound
+        # user (tunnel/socks ke Google/Telegram) punya local port lain.
+        cand: list[tuple[str, str, str]] = []
         for line in out.splitlines():
-            if "ESTAB" not in line:
+            if "ESTAB" not in line or "dropbear" not in line:
                 continue
-            # Sesi login SSH asli = socket yang LOCAL port-nya 90/109 (dropbear
-            # menerima dari ws-ssh). Koneksi outbound dari user (tunnel/socks ke
-            # Google/Telegram) punya local port lain — JANGAN dihitung sbg sesi.
             parts = line.split()
             if len(parts) < 5:
                 continue
             local_addr, peer_addr = parts[3], parts[4]
             m_local = re.search(r":(\d+)$", local_addr)
-            if not m_local or m_local.group(1) not in ("90", "109"):
+            if not m_local or m_local.group(1) not in ("90", "109", "143"):
                 continue
             peer_ip = peer_addr.rsplit(":", 1)[0].strip("[]")
             peer_port = peer_addr.rsplit(":", 1)[-1]
-            seen: set[int] = set()
             for pid_str in re.findall(r"pid=(\d+)", line):
-                u = resolve_user(pid_str)
-                if not u:
-                    continue
-                pid = int(pid_str)
-                if pid in seen:
-                    continue
-                seen.add(pid)
-                # IP asli klien: peer dropbear = 127.0.0.1:<port_ws> → ipmap[<port_ws>]
-                real = ipmap.get(peer_port, {}).get("ip")
-                use_ip = real if real else peer_ip
-                result.setdefault(u, []).append((pid, use_ip))
+                cand.append((pid_str, peer_ip, peer_port))
+
+        # Pass 2: resolusi PID→user. Sesi tunneling (direct-tcpip, tanpa shell)
+        # tak punya proses milik user, jadi log auth dropbear sumber utamanya.
+        db_map.update(_read_dropbear_auth_map({p for p, _, _ in cand} or None))
+        seen_pid: set[int] = set()
+        for pid_str, peer_ip, peer_port in cand:
+            u = resolve_user(pid_str)
+            if not u:
+                continue
+            pid = int(pid_str)
+            if pid in seen_pid:
+                continue
+            seen_pid.add(pid)
+            # IP asli klien: peer dropbear = 127.0.0.1:<port_ws> → ipmap[<port_ws>]
+            real = ipmap.get(peer_port, {}).get("ip")
+            use_ip = real if real else peer_ip
+            result.setdefault(u, []).append((pid, use_ip))
     except Exception:
         pass
 
