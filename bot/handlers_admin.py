@@ -1868,6 +1868,36 @@ async def cb_adm_logs(call: CallbackQuery):
 
 
 # === FITUR NOTIFIKASI KE GRUP TOPIC (ON/OFF & AUTO-DETECT /setlog) ===
+@router.message(Command("testnotif"))
+async def cmd_test_notif(message: Message):
+    """Kirim contoh notifikasi Tukar Protokol & Pindah Server (uji tampilan)."""
+    uid = message.from_user.id
+    if not await has_panel_access(uid):
+        return
+    from .login_notifier import send_activity_alert
+    await send_activity_alert(
+        message.bot, "proto", "sunek-contoh", 1,
+        [
+            ("Perubahan", "<code>VLESS</code> → <b><code>VMESS</code></b>"),
+            ("Server", "Server Utama"),
+            ("Kuota", "<code>1.24 GB / 10 GB</code> <i>(tetap)</i>"),
+            ("Expired", "<code>2026-12-31 23:59:59</code> <i>(tetap)</i>"),
+        ],
+        uid, message.from_user.full_name,
+    )
+    await send_activity_alert(
+        message.bot, "migrate", "sunek-contoh", 1,
+        [
+            ("Perubahan", "<code>Server Jakarta</code> → <b><code>Server Utama</code></b>"),
+            ("Domain", "<code>sg.suneku.web.id</code>"),
+            ("Kuota", "<code>1.24 GB / 10 GB</code> <i>(tetap)</i>"),
+            ("Expired", "<code>2026-12-31 23:59:59</code> <i>(tetap)</i>"),
+        ],
+        uid, message.from_user.full_name,
+    )
+    await message.answer("✅ Contoh notifikasi Tukar Protokol &amp; Pindah Server dikirim ke target notifikasi.")
+
+
 @router.message(Command("id", "setlog"))
 async def cmd_get_or_set_topic_log(message: Message):
     if not await is_user_admin(message.from_user.id):

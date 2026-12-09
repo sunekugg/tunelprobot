@@ -50,6 +50,49 @@ async def send_alert(bot: Bot, text: str) -> None:
         print(f"[ALERT ADMIN ERROR] {e}")
 
 
+ACTIVITY_TITLES = {
+    "proto": ("⚡", "Tukar Protokol"),
+    "migrate": ("🔀", "Pindah Server"),
+}
+
+
+async def send_activity_alert(bot: Bot, kind: str, uname: str, sid: int,
+                              fields: list[tuple[str, str]], actor_id: int = 0,
+                              actor_name: str = "") -> None:
+    """Notifikasi aktivitas akun (tukar protokol / pindah server) ke target admin/grup.
+
+    `fields` = daftar (label, nilai) yang ditampilkan sebagai baris detail.
+    """
+    try:
+        from .db import get_server_by_id
+        from .system_manager import get_server_isp
+        ico, title = ACTIVITY_TITLES.get(kind, ("🔔", kind.title()))
+        srv = await get_server_by_id(sid)
+        domain = (srv or {}).get("domain") or _get_server_hostname()
+        try:
+            isp = await get_server_isp() or "-"
+        except Exception:
+            isp = "-"
+        width = max([len(lbl) for lbl, _ in fields] + [5])
+        detail = "\n".join(
+            f"<b>{html.escape(lbl)}</b>{' ' * (width - len(lbl))} : {val}" for lbl, val in fields
+        )
+        actor = ""
+        if actor_id:
+            name = html.escape(actor_name or "user")
+            actor = f"\n<b>Oleh</b>{' ' * (width - 4)} : {name} (<code>{actor_id}</code>)"
+        text = (
+            f"<pre>DOMAIN : {html.escape(domain)}\nISP    : {html.escape(isp)}</pre>\n"
+            f"<blockquote>{ico} {html.escape(title)}</blockquote>\n"
+            f"<b>Akun</b>{' ' * (width - 4)} : <code>{html.escape(uname)}</code>\n"
+            f"{detail}{actor}\n\n"
+            f"<blockquote>🕒 {now_wib().strftime('%Y-%m-%d %H:%M:%S')} WIB</blockquote>"
+        )
+        await send_alert(bot, text)
+    except Exception as e:
+        print(f"[ACTIVITY ALERT ERROR] {e}")
+
+
 async def _send_to_topic(bot: Bot, text: str) -> None:
     """Kirim teks ke topic grup log (jika diaktifkan)."""
     try:

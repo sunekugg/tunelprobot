@@ -33,6 +33,7 @@ from .formatter import (
     format_trojan_output, format_ssh_output, format_zivpn_output,
     build_vless_messages, build_vmess_messages, send_multi_part_output, build_injected_xray_html
 )
+from .login_notifier import send_activity_alert
 from .system_manager import (
     get_isp_info, parse_duration, format_expired_display, system_user_exists,
     create_ssh_on_server, delete_ssh_on_server, sync_xray_by_server, get_server_stats,
@@ -1740,6 +1741,17 @@ async def cb_usr_set_proto(call: CallbackQuery):
     await sync_xray_by_server(sid)
     await generate_portable_backup_sh()
     q_str = f"{format_bytes_human(u_bytes)} / {'♾ Unlimited' if float(q_gb) <= 0 else str(q_gb)+' GB'}"
+    _srv = await get_server_by_id(sid)
+    asyncio.create_task(send_activity_alert(
+        call.bot, "proto", uname, sid,
+        [
+            ("Perubahan", f"<code>{old_proto.upper()}</code> → <b><code>{new_proto.upper()}</code></b>"),
+            ("Server", html.escape((_srv or {}).get("name", "-"))),
+            ("Kuota", f"<code>{q_str}</code> <i>(tetap)</i>"),
+            ("Expired", f"<code>{html.escape(str(exp_at))}</code> <i>(tetap)</i>"),
+        ],
+        call.from_user.id, call.from_user.full_name,
+    ))
 
     text = (
         "✅ <b>BERHASIL TUKAR PROTOKOL AKUN!</b>\n"
@@ -1870,6 +1882,16 @@ async def cb_usr_do_mig(call: CallbackQuery):
 
     await generate_portable_backup_sh()
     q_str = f"{format_bytes_human(u_bytes)} / {'♾ Unlimited' if float(q_gb) <= 0 else str(q_gb)+' GB'}"
+    asyncio.create_task(send_activity_alert(
+        call.bot, "migrate", uname, new_sid,
+        [
+            ("Perubahan", f"<code>{html.escape(str(old_name))}</code> → <b><code>{html.escape(str(target_srv['name']))}</code></b>"),
+            ("Domain", f"<code>{html.escape(str(target_srv['domain']))}</code>"),
+            ("Kuota", f"<code>{q_str}</code> <i>(tetap)</i>"),
+            ("Expired", f"<code>{html.escape(str(exp_at))}</code> <i>(tetap)</i>"),
+        ],
+        call.from_user.id, call.from_user.full_name,
+    ))
 
     text = (
         "✅ <b>BERHASIL PINDAH SERVER &amp; UPDATE CONFIG!</b>\n"
