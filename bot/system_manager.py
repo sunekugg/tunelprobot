@@ -2363,13 +2363,17 @@ def get_zivpn_online_ips() -> set[str]:
     return ips
 
 
-def get_xray_sessions(window_seconds: int = 600) -> dict[str, dict]:
+def get_xray_sessions(window_seconds: int = 600, ip_window_seconds: int = 120) -> dict[str, dict]:
     """{email: {"conns": int, "ips": set[str], "last": int}} untuk akun Xray.
 
     IP asli klien tak terlihat: nginx di depan xray, jadi access.log selalu
     `from 127.0.0.1:<port_nginx>`. Karena itu `conns` = jumlah koneksi yang
     MASIH hidup, dihitung dengan join `ss` (peer port nginx) ↔ port di
     access.log. `ips` hanya terisi kalau suatu saat xray menerima IP non-loopback.
+
+    `ips` dihitung hanya dari `ip_window_seconds` terakhir: IP seluler sering
+    berganti saat reconnect, window 10 menit membuat 1 HP tampak 5-13 IP.
+    Status online tetap pakai `window_seconds`.
     """
     port_email: dict[str, str] = {}
     ips: dict[str, set[str]] = {}
@@ -2406,7 +2410,7 @@ def get_xray_sessions(window_seconds: int = 600) -> dict[str, dict]:
         if m_from:
             port_email[m_from.group(2)] = e
             ip = m_from.group(1).strip("[]")
-            if ip not in ("127.0.0.1", "::1", "0.0.0.0"):
+            if ip not in ("127.0.0.1", "::1", "0.0.0.0") and age <= ip_window_seconds:
                 ips.setdefault(e, set()).add(ip)
         if age < seen.get(e, 10**9):
             seen[e] = age
