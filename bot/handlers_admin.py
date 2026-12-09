@@ -1880,8 +1880,8 @@ async def cmd_test_notif(message: Message):
         [
             ("Perubahan", "<code>VLESS</code> → <b><code>VMESS</code></b>"),
             ("Server", "Server Utama"),
-            ("Kuota", "<code>1.24 GB / 10 GB</code> <i>(tetap)</i>"),
-            ("Expired", "<code>2026-12-31 23:59:59</code> <i>(tetap)</i>"),
+            ("Kuota", "<code>1.24 GB / 10 GB</code>"),
+            ("Expired", "<code>2026-12-31 23:59:59</code>"),
         ],
         uid, message.from_user.full_name,
     )
@@ -1890,8 +1890,8 @@ async def cmd_test_notif(message: Message):
         [
             ("Perubahan", "<code>Server Jakarta</code> → <b><code>Server Utama</code></b>"),
             ("Domain", "<code>sg.suneku.web.id</code>"),
-            ("Kuota", "<code>1.24 GB / 10 GB</code> <i>(tetap)</i>"),
-            ("Expired", "<code>2026-12-31 23:59:59</code> <i>(tetap)</i>"),
+            ("Kuota", "<code>1.24 GB / 10 GB</code>"),
+            ("Expired", "<code>2026-12-31 23:59:59</code>"),
         ],
         uid, message.from_user.full_name,
     )

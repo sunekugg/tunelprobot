@@ -1747,8 +1747,8 @@ async def cb_usr_set_proto(call: CallbackQuery):
         [
             ("Perubahan", f"<code>{old_proto.upper()}</code> → <b><code>{new_proto.upper()}</code></b>"),
             ("Server", html.escape((_srv or {}).get("name", "-"))),
-            ("Kuota", f"<code>{q_str}</code> <i>(tetap)</i>"),
-            ("Expired", f"<code>{html.escape(str(exp_at))}</code> <i>(tetap)</i>"),
+            ("Kuota", f"<code>{q_str}</code>"),
+            ("Expired", f"<code>{html.escape(str(exp_at))}</code>"),
         ],
         call.from_user.id, call.from_user.full_name,
     ))
@@ -1887,8 +1887,8 @@ async def cb_usr_do_mig(call: CallbackQuery):
         [
             ("Perubahan", f"<code>{html.escape(str(old_name))}</code> → <b><code>{html.escape(str(target_srv['name']))}</code></b>"),
             ("Domain", f"<code>{html.escape(str(target_srv['domain']))}</code>"),
-            ("Kuota", f"<code>{q_str}</code> <i>(tetap)</i>"),
-            ("Expired", f"<code>{html.escape(str(exp_at))}</code> <i>(tetap)</i>"),
+            ("Kuota", f"<code>{q_str}</code>"),
+            ("Expired", f"<code>{html.escape(str(exp_at))}</code>"),
         ],
         call.from_user.id, call.from_user.full_name,
     ))
