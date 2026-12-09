@@ -20,9 +20,11 @@ from .db import (
 from .system_manager import (
     refresh_all_servers_live_stats,
     lock_ssh_on_server, delete_ssh_on_server, sync_xray_by_server,
-    remove_zivpn_on_server,
-    generate_portable_backup_sh, format_bytes_human, run_auto_heal_and_monitor
+    remove_zivpn_on_server, add_zivpn_on_server,
+    generate_portable_backup_sh, format_bytes_human, run_auto_heal_and_monitor,
+    get_ssh_active_sessions, get_xray_sessions, get_zivpn_online_ips,
 )
+from .db import get_effective_limit_ip
 
 async def _periodic_tg_auto_backup(bot: Bot):
     await asyncio.sleep(45)
@@ -63,9 +65,142 @@ async def _periodic_auto_heal_loop(bot: Bot):
             print(f"[AUTO-HEAL LOOP ERROR] {e}")
         await asyncio.sleep(120)
 
+IPLIMIT_PREFIX = "IPLIMIT:"
+
+
+async def enforce_ip_limits(bot: Bot) -> None:
+    """Tegakkan limit IP per akun.
+
+    SSH: jumlah PID dropbear (=sesi/HP). Xray: jumlah IP unik 10 menit. zivpn:
+    flow UDP (hanya bila cuma 1 akun zivpn). Aksi mengikuti setting
+    `violation_action`: lock_temp (default) = kunci `lock_duration_min` menit,
+    notif = beri tahu admin saja.
+    """
+    action = await get_setting("violation_action") or "lock_temp"
+    if action not in ("lock_temp", "notif"):
+        return
+    try:
+        dur_min = int(await get_setting("lock_duration_min") or 15)
+    except Exception:
+        dur_min = 15
+
+    ssh_map = get_ssh_active_sessions()
+    xray_sess = get_xray_sessions(600)
+    zivpn_ips = get_zivpn_online_ips()
+
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        cur = await db.execute(
+            "SELECT id, tg_id, acc_type, username, limit_ip, is_locked, "
+            "COALESCE(locked_until,''), COALESCE(violations,0), COALESCE(server_id,1), "
+            "COALESCE(password_or_uuid,'') FROM accounts"
+        )
+        rows = await cur.fetchall()
+
+    zivpn_accounts = [r for r in rows if r[2] == "zivpn"]
+    now = datetime.datetime.now()
+
+    for acc_id, tg_id, acc_type, uname, acc_lim, locked, locked_until, viol, sid, secret in rows:
+        eff = await get_effective_limit_ip(tg_id, acc_lim)
+        if eff <= 0:
+            continue
+
+        # --- auto-unlock setelah masa hukuman habis ---
+        if locked == 1:
+            if not str(locked_until).startswith(IPLIMIT_PREFIX):
+                continue  # kunci manual / kuota: jangan disentuh
+            try:
+                until = datetime.datetime.fromisoformat(str(locked_until)[len(IPLIMIT_PREFIX):])
+            except Exception:
+                continue
+            if now < until:
+                continue
+            async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+                await db.execute(
+                    "UPDATE accounts SET is_locked = 0, locked_until = '' WHERE id = ?", (acc_id,)
+                )
+                await db.commit()
+            if acc_type == "ssh":
+                await lock_ssh_on_server(sid, uname, lock=False, password=secret)
+            elif acc_type == "zivpn":
+                await add_zivpn_on_server(sid, secret)
+            else:
+                await sync_xray_by_server(sid)
+            try:
+                await bot.send_message(
+                    chat_id=tg_id,
+                    text=(f"🔓 <b>Akun Dibuka Kembali</b>\n\n"
+                          f"• <b>Akun:</b> <code>{html.escape(uname)}</code> ({acc_type.upper()})\n"
+                          f"Masa hukuman selesai. Silakan login lagi, dan patuhi limit "
+                          f"<code>{eff} IP</code>."),
+                )
+            except Exception:
+                pass
+            continue
+
+        # --- hitung pemakaian ---
+        if acc_type == "ssh":
+            used = len(ssh_map.get(uname, []))
+        elif acc_type == "zivpn":
+            used = len(zivpn_ips) if len(zivpn_accounts) == 1 else 0
+        else:
+            used = len(xray_sess.get(uname, {}).get("ips", ()))
+        if used <= eff:
+            continue
+
+        if action == "notif":
+            try:
+                await bot.send_message(
+                    chat_id=ADMIN_ID,
+                    text=(f"⚠️ <b>Limit IP Terlampaui</b>\n\n"
+                          f"• <b>Akun:</b> <code>{html.escape(uname)}</code> ({acc_type.upper()})\n"
+                          f"• <b>Dipakai:</b> {used} IP | <b>Limit:</b> {eff} IP\n"
+                          f"<i>Aksi diset 'notif' — akun tidak dikunci.</i>"),
+                )
+            except Exception:
+                pass
+            continue
+
+        until = now + datetime.timedelta(minutes=dur_min)
+        async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+            await db.execute(
+                "UPDATE accounts SET is_locked = 1, locked_until = ?, violations = ? WHERE id = ?",
+                (IPLIMIT_PREFIX + until.isoformat(timespec="seconds"), viol + 1, acc_id),
+            )
+            await db.commit()
+        if acc_type == "ssh":
+            await lock_ssh_on_server(sid, uname, lock=True, password=secret)
+        elif acc_type == "zivpn":
+            await remove_zivpn_on_server(sid, secret)
+        else:
+            await sync_xray_by_server(sid)
+        try:
+            await bot.send_message(
+                chat_id=tg_id,
+                text=(f"🚫 <b>Akun Dikunci Sementara</b>\n\n"
+                      f"• <b>Akun:</b> <code>{html.escape(uname)}</code> ({acc_type.upper()})\n"
+                      f"• <b>Terpakai:</b> {used} IP dari limit <code>{eff} IP</code>\n"
+                      f"• <b>Durasi:</b> {dur_min} menit\n\n"
+                      f"Putuskan koneksi di perangkat lain, akun aktif otomatis setelah "
+                      f"{until.strftime('%H:%M')} WIB."),
+            )
+        except Exception:
+            pass
+
+
+async def _periodic_ip_guard_loop(bot: Bot):
+    await asyncio.sleep(90)
+    while True:
+        try:
+            await enforce_ip_limits(bot)
+        except Exception as e:
+            print(f"[IP-GUARD LOOP ERROR] {e}")
+        await asyncio.sleep(60)
+
+
 async def scheduler_loop(bot: Bot):
     asyncio.create_task(_periodic_tg_auto_backup(bot))
     asyncio.create_task(_periodic_auto_heal_loop(bot))
+    asyncio.create_task(_periodic_ip_guard_loop(bot))
     from .login_notifier import periodic_online_report_loop
     asyncio.create_task(periodic_online_report_loop(bot))
 
