@@ -90,6 +90,75 @@ async def get_ip_isp(ip: str) -> str:
     return ""
 
 
+ISP_OVERRIDE = os.environ.get("ISP_OVERRIDE", "").strip()
+_SERVER_ISP_CACHE: dict = {"isp": "", "ip": "", "ts": 0.0}
+
+PUBLIC_IP_URLS = (
+    "https://api.ipify.org",
+    "https://ifconfig.me/ip",
+    "https://icanhazip.com",
+)
+
+
+async def _fetch_text(url: str, timeout: int = 6) -> str:
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url, timeout=timeout) as resp:
+                if resp.status == 200:
+                    return (await resp.text()).strip()
+    except Exception:
+        return ""
+    return ""
+
+
+async def get_public_ip() -> str:
+    """IP publik VPS ini (bukan hasil resolve domain — domain bisa di CF)."""
+    for url in PUBLIC_IP_URLS:
+        txt = await _fetch_text(url)
+        if txt and re.match(r"^[0-9a-fA-F\.:]+$", txt):
+            return txt
+    return ""
+
+
+async def _lookup_isp(ip: str) -> str:
+    """ISP/org pemilik IP (ipinfo.io dulu, lalu ip-api.com)."""
+    if not ip:
+        return ""
+    txt = await _fetch_text(f"https://ipinfo.io/{ip}/json")
+    if txt:
+        try:
+            data = json.loads(txt)
+            org = data.get("org") or data.get("isp") or ""
+            if org:
+                return org
+        except Exception:
+            pass
+    txt = await _fetch_text(f"http://ip-api.com/json/{ip}?fields=status,isp,org,as")
+    if txt:
+        try:
+            data = json.loads(txt)
+            if data.get("status") == "success":
+                return data.get("isp") or data.get("org") or data.get("as") or ""
+        except Exception:
+            pass
+    return ""
+
+
+async def get_server_isp() -> str:
+    """ISP/provider VPS (cache 24 jam). Tidak pernah memakai IP klien."""
+    if ISP_OVERRIDE:
+        return ISP_OVERRIDE
+    now = time.time()
+    if _SERVER_ISP_CACHE["isp"] and now - _SERVER_ISP_CACHE["ts"] < 24 * 3600:
+        return _SERVER_ISP_CACHE["isp"]
+    ip = await get_public_ip()
+    isp = await _lookup_isp(ip)
+    if isp:
+        _SERVER_ISP_CACHE.update({"isp": isp, "ip": ip, "ts": now})
+        return isp
+    return _SERVER_ISP_CACHE["isp"] or ""
+
+
 def get_short_isp(isp: str) -> str:
     cleaned = re.sub(r"\b(PT\.?|CV\.?|Inc\.?|LLC|Ltd\.?|Pte\.?|tbk\.?|Indonesia|Nusantara|Corporation|Corp\.?)\b", "", isp, flags=re.IGNORECASE).strip(" ,.-")
     parts = [p for p in cleaned.split() if p]

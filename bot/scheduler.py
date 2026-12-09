@@ -14,7 +14,7 @@ import datetime
 import html
 import aiosqlite
 from aiogram import Bot
-from aiogram.types import BotCommand, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
+from aiogram.types import BotCommand, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, LinkPreviewOptions
 from .config import DB_PATH, ADMIN_ID, now_wib
 from .db import (
     get_setting, get_servers_with_usage, add_log, get_server_by_id
@@ -25,7 +25,7 @@ from .system_manager import (
     remove_zivpn_on_server, add_zivpn_on_server,
     generate_portable_backup_sh, format_bytes_human, run_auto_heal_and_monitor,
     get_ssh_active_sessions, get_xray_sessions, get_xray_online_ips, get_zivpn_online_ips,
-    get_ip_isp, get_isp_info,
+    get_server_isp,
 )
 from .db import get_effective_limit_ip
 
@@ -106,16 +106,11 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
         for ip, seen in (xray_api.get(uname) or {}).get("entries", []):
             rows.append((float(seen), ip))
     rows.sort()
-    isp = ""
-    for _, ip in reversed(rows):
-        isp = await get_ip_isp(ip)
-        if isp:
-            break
-    if not isp:
-        try:
-            _, isp = await get_isp_info()
-        except Exception:
-            isp = ""
+    # ISP = provider VPS (bukan ISP IP klien).
+    try:
+        isp = await get_server_isp()
+    except Exception:
+        isp = ""
     head = f"<pre>DOMAIN : {html.escape(domain)}\nISP    : {html.escape(isp or '-')}</pre>"
     lines = [
         head,
@@ -134,7 +129,10 @@ async def _send_lock_notice(bot, acc_id, chat_id, base_text: str):
     lock_hm = now_wib().strftime("%H:%M:%S")
     text = f"{base_text}\n\n<blockquote>Lock - {lock_hm}</blockquote>"
     try:
-        msg = await bot.send_message(chat_id=chat_id, text=text)
+        msg = await bot.send_message(
+            chat_id=chat_id, text=text,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
         _lock_msgs[acc_id] = (chat_id, msg.message_id, base_text, lock_hm)
     except Exception:
         pass
@@ -148,10 +146,16 @@ async def _append_open_line(bot, acc_id):
     open_hm = now_wib().strftime("%H:%M:%S")
     new_text = f"{base_text}\n\n<blockquote>Lock - {lock_hm}\nOpen - {open_hm}</blockquote>"
     try:
-        await bot.edit_message_text(chat_id=chat_id, message_id=msg_id, text=new_text)
+        await bot.edit_message_text(
+            chat_id=chat_id, message_id=msg_id, text=new_text,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
     except Exception:
         try:
-            await bot.send_message(chat_id=chat_id, text=f"Open - {open_hm}")
+            await bot.send_message(
+                chat_id=chat_id, text=f"Open - {open_hm}",
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
+            )
         except Exception:
             pass
 

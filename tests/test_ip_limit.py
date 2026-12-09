@@ -45,16 +45,11 @@ async def fake_remz(sid, pw):
     calls.append(("zivpn_rem", sid))
 
 
-async def fake_isp(ip):
+async def fake_server_isp():
     return "PT Test ISP"
 
 
-async def fake_isp_info():
-    return ("Jakarta", "PT Test ISP")
-
-
-sch.get_ip_isp = fake_isp
-sch.get_isp_info = fake_isp_info
+sch.get_server_isp = fake_server_isp
 
 
 async def fake_kick_xray(uname):
