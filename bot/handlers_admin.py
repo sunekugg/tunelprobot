@@ -741,10 +741,8 @@ async def cb_adm_online(call: CallbackQuery):
                     listed = ", ".join(sorted(s["ips"])[:4])
                     more = f" +{len(s['ips']) - 4}" if len(s["ips"]) > 4 else ""
                     badge = f"{len(s['ips'])} IP ({listed}{more})"
-                elif s["conns"]:
-                    badge = f"{s['conns']} koneksi"
                 else:
-                    badge = "Online"
+                    badge = "Online (IP tidak tersedia)"
                 ago = f"{s['last']}s" if s["last"] < 60 else f"{s['last'] // 60} mnt"
                 detail = f"Login: <b>{badge}</b> | aktif {ago} lalu"
             elif online:
