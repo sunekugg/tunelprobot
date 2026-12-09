@@ -738,7 +738,9 @@ async def cb_adm_online(call: CallbackQuery):
             online = s is not None or xray_conn.get(uname, 0) > 0
             if s:
                 if s["ips"]:
-                    badge = f"{len(s['ips'])} IP"
+                    listed = ", ".join(sorted(s["ips"])[:4])
+                    more = f" +{len(s['ips']) - 4}" if len(s["ips"]) > 4 else ""
+                    badge = f"{len(s['ips'])} IP ({listed}{more})"
                 elif s["conns"]:
                     badge = f"{s['conns']} koneksi"
                 else:
