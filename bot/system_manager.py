@@ -501,6 +501,9 @@ async def create_ssh_on_server(server_id: int, username: str, password: str) -> 
     if not srv or srv.get("is_local", 1) == 1:
         ok = await asyncio.to_thread(create_os_ssh_user, username, password)
         await sync_ssh_bw_rules_on_server(1)
+        if ok:
+            # Akun SSH juga dipakai sebagai login UDP ZiVPN (username = password).
+            await zivpn_sync_ssh_user(1, username, add=True)
         return ok
     u_q = shlex.quote(username)
     p_q = shlex.quote(f"{username}:{password}")
@@ -513,12 +516,15 @@ async def create_ssh_on_server(server_id: int, username: str, password: str) -> 
     )
     ok = await asyncio.to_thread(_run_remote_ssh_sync, srv, cmd)
     await sync_ssh_bw_rules_on_server(server_id)
+    if ok:
+        await zivpn_sync_ssh_user(server_id, username, add=True)
     return ok
 
 async def delete_ssh_on_server(server_id: int, username: str):
     srv = await get_server_by_id(server_id)
     if not srv or srv.get("is_local", 1) == 1:
         await asyncio.to_thread(delete_os_ssh_user, username)
+        await zivpn_sync_ssh_user(1, username, add=False)
         return
     u_q = shlex.quote(username)
     await asyncio.to_thread(
@@ -526,6 +532,7 @@ async def delete_ssh_on_server(server_id: int, username: str):
         srv,
         f"usermod -L -s /usr/sbin/nologin {u_q} 2>/dev/null || true; pkill -9 -u {u_q} 2>/dev/null || true; userdel -r -f {u_q} 2>/dev/null || true"
     )
+    await zivpn_sync_ssh_user(server_id, username, add=False)
 
 async def lock_ssh_on_server(server_id: int, username: str, lock: bool = True, password: str = ""):
     srv = await get_server_by_id(server_id)
@@ -539,7 +546,7 @@ async def lock_ssh_on_server(server_id: int, username: str, lock: bool = True, p
         await asyncio.to_thread(_run_remote_ssh_sync, srv, f"usermod -U {u_q}")
 
 
-def _zivpn_remote_py(action: str, password: str) -> str:
+def _zivpn_remote_py(action: str, password: str, restart: bool = True) -> str:
     """Bash cmd (python3 inline) utk tambah/hapus password ZiVPN di VPS mana pun.
     Dipakai lokal & remote supaya tak bergantung pada repo/vpn_engine di node tujuan.
     action: 'add' | 'remove'. Array auth.config tak pernah dikosongkan (min 1 'zivpn')."""
@@ -554,7 +561,7 @@ def _zivpn_remote_py(action: str, password: str) -> str:
         f"pw=base64.b64decode('{p_b64}').decode('utf-8')\n"
         f"cf={ZIVPN_CONFIG!r}\n"
         "import re\n"
-        "if not re.match(r'^[A-Za-z0-9]{3,64}$', pw): print('ERR:pass-format'); sys.exit(1)\n"
+        "if not re.match(r'^[A-Za-z0-9._-]{3,64}$', pw): print('ERR:pass-format'); sys.exit(1)\n"
         "if not os.path.exists(cf): print('ERR:no-config'); sys.exit(1)\n"
         "cfg=json.load(open(cf))\n"
         "auth=cfg.setdefault('auth',{})\n"
@@ -563,10 +570,36 @@ def _zivpn_remote_py(action: str, password: str) -> str:
         f"{mutate}\n"
         "auth['config']=conf; cfg['auth']=auth\n"
         "tmp=cf+'.tmp'; json.dump(cfg,open(tmp,'w'),indent=2); os.replace(tmp,cf)\n"
-        "os.system('systemctl restart zivpn >/dev/null 2>&1')\n"
         "print('OK')\n"
     )
+    if restart:
+        py += "os.system('systemctl restart zivpn >/dev/null 2>&1')\n"
     return "python3 -c " + shlex.quote(py)
+
+
+async def _zivpn_local(action: str, password: str, restart: bool = True) -> tuple[bool, str]:
+    """Ubah auth.config ZiVPN di node lokal (tanpa SSH ke diri sendiri)."""
+    cmd = _zivpn_remote_py(action, password, restart)
+    res = await asyncio.to_thread(
+        subprocess.run, ["bash", "-c", cmd],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=25,
+    )
+    out = (res.stdout or "").strip()
+    return res.returncode == 0 and "OK" in out, out or (res.stderr or "").strip()
+
+
+async def zivpn_sync_ssh_user(server_id: int, username: str, add: bool = True,
+                             restart: bool = True) -> tuple[bool, str]:
+    """Sinkronkan akun SSH sebagai password ZiVPN (add/remove).
+
+    Dipanggil otomatis saat SSH dibuat/dihapus: satu akun SSH = satu login UDP
+    ZiVPN (username jadi password). Array auth.config tak pernah kosong.
+    """
+    srv = await get_server_by_id(server_id)
+    if not srv or srv.get("is_local", 1) == 1:
+        return await _zivpn_local("add" if add else "remove", username, restart)
+    return (await add_zivpn_on_server(server_id, username)) if add \
+        else (await remove_zivpn_on_server(server_id, username))
 
 
 async def add_zivpn_on_server(server_id: int, password: str) -> tuple[bool, str]:

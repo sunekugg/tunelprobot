@@ -2,7 +2,6 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 def main_menu_kb(is_admin: bool = False) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(text="🔐 Buat ZiVPN", callback_data="create:zivpn:0")],
         [InlineKeyboardButton(text="🔑 Buat SSH", callback_data="create_ssh"), InlineKeyboardButton(text="🔐 Buat Trojan", callback_data="create_xray:trojan")],
         [InlineKeyboardButton(text="⚡ Buat VLESS", callback_data="create_xray:vless"), InlineKeyboardButton(text="🚀 Buat VMess", callback_data="create_xray:vmess")],
         [InlineKeyboardButton(text="📋 Akun Saya", callback_data="my_accounts"), InlineKeyboardButton(text="🗑 Hapus Akun", callback_data="delete_menu")],
