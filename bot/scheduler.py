@@ -22,7 +22,7 @@ from .system_manager import (
     lock_ssh_on_server, delete_ssh_on_server, sync_xray_by_server,
     remove_zivpn_on_server, add_zivpn_on_server,
     generate_portable_backup_sh, format_bytes_human, run_auto_heal_and_monitor,
-    get_ssh_active_sessions, get_xray_sessions, get_zivpn_online_ips,
+    get_ssh_active_sessions, get_xray_sessions, get_xray_online_ips, get_zivpn_online_ips,
 )
 from .db import get_effective_limit_ip
 
@@ -88,8 +88,11 @@ async def enforce_ip_limits(bot: Bot) -> None:
         dur_min = 15
 
     ssh_map = get_ssh_active_sessions()
-    xray_sess = get_xray_sessions(600)
     zivpn_ips = get_zivpn_online_ips()
+    xray_api = get_xray_online_ips(120)
+    if xray_api is None:
+        xray_api = {u: {"ips": v.get("ips_now") or v["ips"], "last": v["last"]}
+                    for u, v in get_xray_sessions(120).items()}
 
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         cur = await db.execute(
@@ -149,12 +152,25 @@ async def enforce_ip_limits(bot: Bot) -> None:
         else:
             # ips_now = prefix jaringan yang aktif 90 detik terakhir; IP seluler
             # yang berganti saat reconnect tidak dihitung sebagai perangkat baru.
-            used = len(xray_sess.get(uname, {}).get("ips_now", ()))
+            used = len(xray_api.get(uname, {}).get("ips", ()))
         if used <= eff:
             _over_strikes.pop(acc_id, None)
             continue
         # Anti false-positive: hanya kunci bila melebihi limit beberapa cek berturut.
         _over_strikes[acc_id] = _over_strikes.get(acc_id, 0) + 1
+        if _over_strikes[acc_id] == 1:
+            # Peringatan dulu; kunci baru setelah beberapa cek berturut.
+            try:
+                await bot.send_message(
+                    chat_id=tg_id,
+                    text=(f"⚠️ <b>Peringatan Limit IP</b>\n\n"
+                          f"• <b>Akun:</b> <code>{html.escape(uname)}</code> ({acc_type.upper()})\n"
+                          f"• <b>Terdeteksi:</b> {used} IP | <b>Limit:</b> {eff} IP\n\n"
+                          f"Putuskan koneksi di perangkat lain. Akun dikunci sementara "
+                          f"bila masih melebihi limit pada pemeriksaan berikutnya."),
+                )
+            except Exception:
+                pass
         if _over_strikes[acc_id] < IP_GUARD_STRIKES:
             continue
 

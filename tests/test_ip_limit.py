@@ -27,7 +27,8 @@ async def fake_eff(tg_id, acc_limit_ip=-1):
 sch.get_setting = fake_setting
 sch.get_effective_limit_ip = fake_eff
 sch.get_ssh_active_sessions = lambda: {"t-ssh": [(1, "1.1.1.1"), (2, "1.1.1.2"), (3, "1.1.1.3")]}
-sch.get_xray_sessions = lambda w=600: {"t-vless": {"conns": 3, "ips": {"8.8.8.8", "9.9.9.9", "7.7.7.7"}, "ips_now": {"8.8.8.8", "9.9.9.9", "7.7.7.7"}, "last": 1}}
+sch.get_xray_online_ips = lambda w=120: {"t-vless": {"ips": {"8.8.8.8", "9.9.9.9", "7.7.7.7"}, "last": 1}}
+sch.get_xray_sessions = lambda w=600: {}
 sch.get_zivpn_online_ips = lambda: set()
 
 async def fake_lock(sid, uname, lock=True, password=""):
@@ -96,7 +97,8 @@ async def main():
     assert ("ssh_lock", "t-ssh", True) in calls
     assert row("t-vless")[0] == 1, row("t-vless")
     assert ("xray_sync", 1) in calls
-    assert len(bot.msgs) == 2, bot.msgs
+    assert len(bot.msgs) == 4, bot.msgs  # 2 peringatan + 2 notif kunci
+    assert any("Peringatan Limit IP" in m[1] for m in bot.msgs)
 
     # idempotent: tidak lock ulang akun yang sudah terkunci
     calls.clear()

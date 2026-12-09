@@ -41,7 +41,7 @@ from .system_manager import (
     add_zivpn_on_server, remove_zivpn_on_server,
     sync_xray_by_server, update_ssh_banner, sync_banner_all_servers,
     format_bytes_human, set_server_speed_limit, sync_ssh_bw_rules_on_server,
-    get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_sessions, get_zivpn_online_ips, get_server_stats, check_service_status,
+    get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_sessions, get_xray_online_ips, get_zivpn_online_ips, get_server_stats, check_service_status,
     generate_portable_backup_sh, restore_from_sh_content, send_account_topic_notification
 )
 from .states import (
@@ -699,11 +699,13 @@ async def cb_adm_online(call: CallbackQuery):
     if not await _guard_admin(call):
         return
     ssh_map = get_ssh_active_sessions()
-    xray_conn = get_xray_conn_counts(120)
-    # Xray: `accepted` tak muncul selama koneksi hidup, jadi pakai sesi
-    # 10 menit terakhir (last-seen + jumlah koneksi/IP per akun).
-    xray_sess = get_xray_sessions(600)
     zivpn_ips = get_zivpn_online_ips()
+    # Xray: sumber utama Stats API (IP asli + lastSeen), fallback access.log.
+    xray_api = get_xray_online_ips(120)
+    if xray_api is None:
+        xray_sess = get_xray_sessions(120)
+        xray_api = {u: {"ips": v.get("ips_now") or v["ips"], "last": v["last"]}
+                    for u, v in xray_sess.items()}
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         async with db.execute("SELECT id, tg_id, acc_type, username, limit_ip, is_locked FROM accounts ORDER BY acc_type, username") as cur:
             rows = await cur.fetchall()
@@ -714,58 +716,53 @@ async def cb_adm_online(call: CallbackQuery):
     online_count = 0
     for acc_id, tg_id, acc_type, uname, acc_lim, is_locked in rows:
         eff_lim = await get_effective_limit_ip(tg_id, acc_lim)
-        lim_str = "♾ Unlimited" if eff_lim == 0 else f"{eff_lim} IP"
+        used = 0
+        ago = None
         if acc_type == "ssh":
             sess = ssh_map.get(uname, [])
-            n_pid = len(sess)
-            if n_pid:
-                ips = {ip for _, ip in sess if ip not in ("127.0.0.1", "::1")}
-                ip_str = f" | IP {', '.join(sorted(ips))}" if ips else ""
-                # 1 PID dropbear = 1 sesi login = 1 HP/koneksi user.
-                detail = f"Login: <b>{n_pid} PID</b>{ip_str}"
-            else:
-                detail = "Login: <b>0</b>"
-            online = n_pid > 0
+            used = len(sess)  # 1 PID dropbear = 1 sesi login = 1 HP
+            metric = "PID"
         elif acc_type == "zivpn":
-            # zivpn tak punya log auth per user; satu-satunya jejak = flow UDP
-            # :5667 di conntrack. Kalau hanya ada 1 akun zivpn, IP flow itu
-            # memang miliknya.
-            online = bool(zivpn_ips)
-            detail = (f"Login: <b>{len(zivpn_ips)} IP</b> | {', '.join(sorted(zivpn_ips))}"
-                      if online else "Login: <b>0</b>")
+            used = len(zivpn_ips)
+            metric = "IP"
         else:
-            s = xray_sess.get(uname)
-            online = s is not None or xray_conn.get(uname, 0) > 0
+            s = xray_api.get(uname)
             if s:
-                active_ips = s.get("ips_now") or s["ips"]
-                if active_ips:
-                    listed = ", ".join(sorted(active_ips)[:4])
-                    more = f" +{len(active_ips) - 4}" if len(active_ips) > 4 else ""
-                    badge = f"{len(active_ips)} IP ({listed}{more})"
-                else:
-                    badge = "Online (IP tidak tersedia)"
-                ago = f"{s['last']}s" if s["last"] < 60 else f"{s['last'] // 60} mnt"
-                detail = f"Login: <b>{badge}</b> | aktif {ago} lalu"
-            elif online:
-                detail = "Login: <b>Online</b>"
-            else:
-                detail = "Login: <b>0</b>"
-        if online or is_locked:
+                used = len(s["ips"])
+                ago = s.get("last")
+            metric = "IP"
+        online = used > 0
+        if online:
             online_count += 1
-            lock_badge = " 🔒[TERKUNCI]" if is_locked else " 🟢[ONLINE]"
-            tail = f" | limit {lim_str}" if acc_type == "ssh" else ""
-            entries.append(f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n  └ {lock_badge} | {detail}{tail}")
-            btns.append([InlineKeyboardButton(text=f"⚙️ Kelola: {uname}", callback_data=f"adm_acc_detail:{acc_id}")])
+        if is_locked:
+            badge, rank = "🔒 Terkunci", 0
+        elif online:
+            badge, rank = "🟢 Online", 1
+        else:
+            badge, rank = "🔴 Offline", 2
+        if metric == "IP":
+            count_txt = f"({used}/{eff_lim if eff_lim else '∞'} IP)"
+        else:
+            count_txt = f"({used} PID)"
+        extra = ""
+        if ago is not None:
+            extra = f" | aktif {ago}s lalu" if ago < 60 else f" | aktif {ago // 60} mnt lalu"
+        elif acc_type == "ssh" and online:
+            ips = {ip for _, ip in ssh_map.get(uname, []) if ip not in ("127.0.0.1", "::1")}
+            extra = f" | IP {', '.join(sorted(ips))}" if ips else ""
+        entries.append((rank, f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n"
+                              f"  └ {badge} {count_txt}{extra}"))
+        btns.append([InlineKeyboardButton(text=f"⚙️ Kelola: {uname}", callback_data=f"adm_acc_detail:{acc_id}")])
 
-    # Batas 4096 karakter Telegram: tampilkan 25 akun pertama, sisanya diringkas.
-    if len(entries) > 25:
-        lines.extend(entries[:25])
-        lines.append(f"<i>…dan {len(entries) - 25} akun lain (pakai Refresh untuk lihat lagi)</i>")
+    entries.sort(key=lambda x: x[0])
+    bodies = [t for _, t in entries]
+    # Batas 4096 karakter Telegram: 20 akun teratas (online dulu), sisanya diringkas.
+    if len(bodies) > 20:
+        lines.extend(bodies[:20])
+        lines.append(f"<i>…dan {len(bodies) - 20} akun lain</i>")
     else:
-        lines.extend(entries)
+        lines.extend(bodies)
 
-    if online_count == 0:
-        lines.append("<i>Tidak ada akun yang sedang online atau terkunci saat ini.</i>")
     lines.append(f"\n<i>Total online: {online_count} akun</i>")
     btns.append([InlineKeyboardButton(text="🔄 Refresh", callback_data="adm_online"), InlineKeyboardButton(text="🔓 Unlock Semua", callback_data="adm_unlock_all")])
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin_panel")])

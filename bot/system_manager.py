@@ -2359,6 +2359,95 @@ def _ip_prefix(ip: str) -> str:
     return str(ipaddress.ip_network(f"{ip}/{bits}", strict=False))
 
 
+XRAY_API_ADDR = os.environ.get("XRAY_API_ADDR", "127.0.0.1:10085")
+XRAY_ONLINE_WINDOW = 120  # detik: IP dianggap online bila lastSeen <= ini
+
+_CLOUDFLARE_NETS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
+        "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20",
+        "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+        "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22", "2400:cb00::/32",
+        "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32",
+        "2a06:98c0::/29", "2c0f:f248::/32",
+    )
+)
+
+
+def _decode_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Parse IP, buka IPv4-mapped IPv6 (::ffff:1.2.3.4) dan buang %zone."""
+    try:
+        addr = ipaddress.ip_address(str(raw).split("%", 1)[0].strip("[]"))
+    except ValueError:
+        return None
+    if addr.version == 6 and addr.ipv4_mapped:
+        return addr.ipv4_mapped
+    return addr
+
+
+def normalize_client_ip(raw: str) -> str | None:
+    """Kunci identitas perangkat dari IP klien, atau None kalau tak dihitung.
+
+    - loopback / unspecified → None
+    - rentang Cloudflare (edge, bukan HP) → None
+    - IPv4 → alamat apa adanya; IPv6 → prefix /64 (alamat HP berganti terus)
+    """
+    addr = _decode_ip(raw)
+    if addr is None or addr.is_loopback or addr.is_unspecified:
+        return None
+    for net in _CLOUDFLARE_NETS:
+        if addr.version == net.version and addr in net:
+            return None
+    if addr.version == 6:
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
+
+
+def get_xray_online_ips(window_seconds: int = XRAY_ONLINE_WINDOW) -> dict[str, dict] | None:
+    """IP online per akun dari Xray Stats API (`statsonlineiplist -all`).
+
+    Butuh `policy.levels."0".statsUserOnline: true` + api StatsService.
+    Return {email: {"ips": set[str], "last": detik_sejak_terakhir}} atau None
+    bila API tak bisa dipakai (pemanggil lalu fallback ke access.log).
+    """
+    try:
+        out = subprocess.run(
+            ["xray", "api", "statsonlineiplist", "-s", XRAY_API_ADDR, "-all"],
+            capture_output=True, text=True, timeout=6,
+        ).stdout
+    except Exception:
+        return None
+    start = out.find("{")
+    if start < 0:
+        return None
+    try:
+        data = json.loads(out[start:])
+    except Exception:
+        return None
+    now = int(time.time())
+    result: dict[str, dict] = {}
+    for user in data.get("users", []) or []:
+        email = user.get("email")
+        if not email:
+            continue
+        ips: set[str] = set()
+        last = None
+        for item in user.get("ips", []) or []:
+            seen = int(item.get("lastSeen", 0))
+            age = now - seen
+            if age < 0 or age > window_seconds:
+                continue
+            key = normalize_client_ip(item.get("ip", ""))
+            if key:
+                ips.add(key)
+            if last is None or age < last:
+                last = age
+        if ips or last is not None:
+            result[email] = {"ips": ips, "last": last or 0}
+    return result
+
+
 def get_zivpn_online_ips() -> set[str]:
     """IP klien ZiVPN (UDP :5667) dari tabel conntrack.
 
