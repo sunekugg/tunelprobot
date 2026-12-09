@@ -1483,7 +1483,8 @@ async def send_account_topic_notification(
         srv = await get_server_by_id(server_id)
         s_dom = srv["domain"] if srv else DOMAIN
 
-        masked_uname = (username[:4] + "***") if len(username) > 4 else (username[:2] + "***")
+        # Username akun ditampilkan utuh (tidak disensor).
+        display_uname = username
         # Baris Pengguna: cukup tag @username (klikable), tanpa nama/profil.
         # Bila user tak punya @username, pakai text-mention agar tetap bisa
         # di-tag tanpa menampilkan nama profilnya.
@@ -1494,7 +1495,8 @@ async def send_account_topic_notification(
         if tg_uname:
             user_disp = html.escape(tg_uname)
         else:
-            user_disp = "👤 Pengguna"
+            # Tanpa @username: tetap teridentifikasi lewat ID, bukan "Pengguna" anonim.
+            user_disp = f"<code>{tg_id}</code>"
         proto_map = {
             "ssh": "SSH & Dropbear (WS/TLS)",
             "trojan": "TROJAN (WS/gRPC/Upgrade)",
@@ -1502,19 +1504,25 @@ async def send_account_topic_notification(
             "vmess": "VMESS (WS/gRPC/Upgrade)"
         }
         proto_str = proto_map.get(acc_type.lower(), acc_type.upper())
-        # Nama ISP server (dari cache get_isp_info, tanpa fetch berat)
-        _city, isp_name = await get_isp_info()
-        isp_disp = html.escape((isp_name or "Unknown ISP")[:40])
+        # ISP = provider VPS (IP publik server, cache 24 jam)
+        try:
+            isp_name = await get_server_isp()
+        except Exception:
+            isp_name = ""
+        isp_disp = html.escape((isp_name or "-")[:40])
 
-        me = await bot.get_me()
-        bot_url = f"https://t.me/{me.username}"
+        try:
+            me = await bot.get_me()
+            bot_url = f"https://t.me/{me.username}"
+        except Exception:
+            bot_url = f"https://t.me/{(os.getenv('BOT_USERNAME') or '').lstrip('@')}"
 
         text = (
             "🔔 <b>NOTIFIKASI PEMBUATAN AKUN BARU</b>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
             f"👤 <b>Pengguna:</b> {user_disp}\n"
             f"⚡ <b>Protokol:</b> <code>{proto_str}</code>\n"
-            f"🔖 <b>Username:</b> <code>{html.escape(masked_uname)}</code>\n"
+            f"🔖 <b>Username:</b> <code>{html.escape(display_uname)}</code>\n"
             f"🌐 <b>Server VPS:</b> <code>{html.escape(s_dom)}</code>\n"
             f"📶 <b>ISP Server:</b> <code>{isp_disp}</code>\n"
             f"⏳ <b>Masa Aktif:</b> <code>{html.escape(dur_label)} (Exp: {html.escape(expired_at)})</code>\n"
@@ -1530,6 +1538,15 @@ async def send_account_topic_notification(
         await bot.send_message(**kwargs)
     except Exception as e:
         print(f"[TOPIC NOTIF ERROR] {e}")
+        # Jangan hilang: kalau topic gagal (chat salah/rate limit), kirim ke admin.
+        try:
+            await bot.send_message(
+                chat_id=ADMIN_ID,
+                text=f"⚠️ <i>Notif pembuatan akun gagal dikirim ke topic ({html.escape(str(e))})</i>\n\n{text}",
+                link_preview_options={"is_disabled": True},
+            )
+        except Exception as e2:
+            print(f"[TOPIC NOTIF FALLBACK ERROR] {e2}")
 
 # === ENGINE FITUR KOMUNITAS: KICK SESI, BUG CHECKER & AUTO-HEAL ===
 import socket

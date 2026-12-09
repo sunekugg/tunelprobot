@@ -329,7 +329,8 @@ async def list_admins() -> list[dict]:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT tg_id, COALESCE(username, '') AS username, COALESCE(full_name, '') AS full_name, "
-            "COALESCE(admin_role, 'full') AS admin_role FROM users WHERE is_admin = 1 ORDER BY admin_role ASC, tg_id ASC"
+            "COALESCE(admin_role, 'full') AS admin_role, COALESCE(custom_duration, '') AS custom_duration "
+            "FROM users WHERE is_admin = 1 ORDER BY admin_role ASC, tg_id ASC"
         ) as cur:
             return [dict(r) for r in await cur.fetchall()]
 
