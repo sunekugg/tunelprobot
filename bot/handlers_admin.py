@@ -750,6 +750,9 @@ async def cb_adm_online(call: CallbackQuery):
         elif acc_type == "ssh" and online:
             ips = {ip for _, ip in ssh_map.get(uname, []) if ip not in ("127.0.0.1", "::1")}
             extra = f" | IP {', '.join(sorted(ips))}" if ips else ""
+        # Hanya akun online/terkunci yang ditampilkan; akun offline disembunyikan.
+        if not (online or is_locked):
+            continue
         entries.append((rank, f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n"
                               f"  └ {badge} {count_txt}{extra}"))
         btns.append([InlineKeyboardButton(text=f"⚙️ Kelola: {uname}", callback_data=f"adm_acc_detail:{acc_id}")])
