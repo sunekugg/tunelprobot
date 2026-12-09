@@ -1466,6 +1466,9 @@ async def cb_adm_settings(call: CallbackQuery):
     daily_lim = await get_setting("daily_create_limit")
     lim_win = await get_setting("create_limit_window") or "1d"
     g_lim = await get_setting("global_limit_ip")
+    v_act = await get_setting("violation_action") or "lock_temp"
+    v_dur = await get_setting("lock_duration_min") or "15"
+    v_lbl = {"lock_temp": f"Kunci {v_dur} menit", "notif": "Notif admin saja"}.get(v_act, "Nonaktif")
     def_q = await get_setting("default_quota_gb") or "0"
     def_spd = await get_setting("default_speed_mbps") or "0"
     text = (
@@ -1473,6 +1476,7 @@ async def cb_adm_settings(call: CallbackQuery):
         f"• <b>Batas Buat Akun User:</b> <code>{daily_lim}x per {lim_win}</code>\n"
         f"• <b>Masa Aktif Default:</b> <code>{def_dur}</code>\n"
         f"• <b>Limit IP Global:</b> <code>{'Unlimited' if g_lim=='0' else g_lim+' IP'}</code>\n"
+        f"• <b>Sanksi Limit IP:</b> <code>{v_lbl}</code>\n"
         f"• <b>Kuota BW Default User:</b> <code>{'Unlimited' if def_q=='0' else def_q+' GB'}</code>\n"
         f"• <b>Speed Default User:</b> <code>{'Unlimited' if def_spd=='0' else def_spd+' Mbps'}</code>"
     )
@@ -1480,7 +1484,8 @@ async def cb_adm_settings(call: CallbackQuery):
         [InlineKeyboardButton(text="📦 Batas Buat (Misal 1/7d)", callback_data="adm_set_key:daily_create_limit"), InlineKeyboardButton(text="🗓 Periode Reset (1d/3d/7d)", callback_data="adm_set_key:create_limit_window")],
         [InlineKeyboardButton(text="⏳ Durasi Aktif Default", callback_data="adm_set_key:default_duration")],
         [InlineKeyboardButton(text="📊 Kuota BW Default (GB)", callback_data="adm_set_key:default_quota_gb"), InlineKeyboardButton(text="⚡ Speed Default (Mbps)", callback_data="adm_set_key:default_speed_mbps")],
-        [InlineKeyboardButton(text="🔢 Limit IP Global", callback_data="adm_set_glim"), InlineKeyboardButton(text="🖼 Banner SSH (Auto-Sync)", callback_data="adm_set_key:ssh_banner")],
+        [InlineKeyboardButton(text="🔢 Limit IP Global", callback_data="adm_set_glim"), InlineKeyboardButton(text="🚦 Sanksi Limit IP", callback_data="adm_ip_sanction")],
+        [InlineKeyboardButton(text="🖼 Banner SSH (Auto-Sync)", callback_data="adm_set_key:ssh_banner")],
         [InlineKeyboardButton(text="🔔 Notifikasi Grup Topic (ON/OFF)", callback_data="adm_topic_notif")],
         [InlineKeyboardButton(text="📡 Notif Login & Report Online", callback_data="adm_login_notif")],
         [InlineKeyboardButton(text="🎯 Preset Bug ISP", callback_data="adm_bug_presets"), InlineKeyboardButton(text="👋 Welcome (Teks/Foto/Video)", callback_data="adm_welcome")],
@@ -1504,6 +1509,61 @@ async def cb_set_glim_val(call: CallbackQuery, state: FSMContext):
         return
     await set_setting("global_limit_ip", val)
     await cb_adm_settings(call)
+
+@router.callback_query(F.data == "adm_ip_sanction")
+async def cb_adm_ip_sanction(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    await _render_ip_sanction(call)
+    await call.answer()
+
+async def _render_ip_sanction(call: CallbackQuery):
+    act = await get_setting("violation_action") or "lock_temp"
+    dur = await get_setting("lock_duration_min") or "15"
+    labels = {"lock_temp": "🔒 Kunci sementara", "notif": "🔔 Notif admin saja", "off": "🚫 Nonaktif"}
+    mark = lambda v: "✅ " if act == v else ""
+    text = (
+        "🚦 <b>Sanksi Melebihi Limit IP</b>\n\n"
+        f"• <b>Aksi saat ini:</b> <code>{labels.get(act, 'Nonaktif')}</code>\n"
+        f"• <b>Durasi kunci:</b> <code>{dur} menit</code>\n\n"
+        "Hitungan: SSH = jumlah PID (sesi/HP), Xray = jumlah IP unik 10 menit, "
+        "zivpn = koneksi UDP. Pengecekan tiap 60 detik.\n\n"
+        "<i>Pilih aksi:</i>"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=mark("lock_temp") + "Kunci sementara lalu buka otomatis", callback_data="adm_ip_sanction:act:lock_temp")],
+        [InlineKeyboardButton(text=mark("notif") + "Notif ke admin saja (tanpa kunci)", callback_data="adm_ip_sanction:act:notif")],
+        [InlineKeyboardButton(text=mark("off") + "Nonaktifkan penegakan", callback_data="adm_ip_sanction:act:off")],
+        [InlineKeyboardButton(text=f"⏱ Ubah durasi kunci ({dur} menit)", callback_data="adm_ip_sanction:dur")],
+        [InlineKeyboardButton(text="⬅️ Kembali", callback_data="adm_settings")],
+    ])
+    await _safe_edit(call, text, reply_markup=kb)
+
+@router.callback_query(F.data.startswith("adm_ip_sanction:act:"))
+async def cb_adm_ip_sanction_set(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    act = call.data.split(":")[-1]
+    if act not in ("lock_temp", "notif", "off"):
+        await call.answer("Nilai tidak dikenal", show_alert=True)
+        return
+    await set_setting("violation_action", act)
+    await generate_portable_backup_sh()
+    await _render_ip_sanction(call)
+    await call.answer("✅ Sanksi limit IP diperbarui")
+
+@router.callback_query(F.data == "adm_ip_sanction:dur")
+async def cb_adm_ip_sanction_dur(call: CallbackQuery, state: FSMContext):
+    if not await _guard_admin(call):
+        return
+    await state.set_state(AdminSettingFSM.value)
+    await state.update_data(key="lock_duration_min")
+    await _safe_edit(
+        call,
+        "⏱ Kirim durasi kunci (menit), contoh: <code>15</code> atau <code>60</code>:",
+        reply_markup=cancel_kb("adm_ip_sanction"),
+    )
+    await call.answer()
 
 @router.callback_query(F.data.startswith("adm_set_key:"))
 async def cb_adm_set_key(call: CallbackQuery, state: FSMContext):
