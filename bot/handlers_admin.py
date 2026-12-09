@@ -737,10 +737,11 @@ async def cb_adm_online(call: CallbackQuery):
             s = xray_sess.get(uname)
             online = s is not None or xray_conn.get(uname, 0) > 0
             if s:
-                if s["ips"]:
-                    listed = ", ".join(sorted(s["ips"])[:4])
-                    more = f" +{len(s['ips']) - 4}" if len(s["ips"]) > 4 else ""
-                    badge = f"{len(s['ips'])} IP ({listed}{more})"
+                active_ips = s.get("ips_now") or s["ips"]
+                if active_ips:
+                    listed = ", ".join(sorted(active_ips)[:4])
+                    more = f" +{len(active_ips) - 4}" if len(active_ips) > 4 else ""
+                    badge = f"{len(active_ips)} IP ({listed}{more})"
                 else:
                     badge = "Online (IP tidak tersedia)"
                 ago = f"{s['last']}s" if s["last"] < 60 else f"{s['last'] // 60} mnt"

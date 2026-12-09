@@ -2396,8 +2396,10 @@ def get_xray_sessions(window_seconds: int = 600, ip_window_seconds: int | None =
     if ip_window_seconds is None:
         ip_window_seconds = window_seconds
     port_email: dict[str, str] = {}
-    # email -> {prefix_jaringan: (umur_detik, ip_terakhir)}
+    # email -> {prefix_jaringan: (umur_detik, ip_terakhir)} — 10 menit (tampilan)
     groups: dict[str, dict[str, tuple[int, str]]] = {}
+    # Sama, tapi hanya aktivitas 90 detik terakhir (dasar penegakan limit).
+    groups_now: dict[str, dict[str, tuple[int, str]]] = {}
     seen: dict[str, int] = {}
     if not os.path.exists(XRAY_ACCESS_LOG):
         return {}
@@ -2436,6 +2438,10 @@ def get_xray_sessions(window_seconds: int = 600, ip_window_seconds: int | None =
                 cur = groups.setdefault(e, {}).get(key)
                 if cur is None or age < cur[0]:
                     groups[e][key] = (age, ip)
+                if age <= 90:
+                    cur = groups_now.setdefault(e, {}).get(key)
+                    if cur is None or age < cur[0]:
+                        groups_now[e][key] = (age, ip)
         if age < seen.get(e, 10**9):
             seen[e] = age
 
@@ -2462,6 +2468,7 @@ def get_xray_sessions(window_seconds: int = 600, ip_window_seconds: int | None =
         e: {
             "conns": len(conns.get(e, ())),
             "ips": {ip for _, ip in groups.get(e, {}).values()},
+            "ips_now": {ip for _, ip in groups_now.get(e, {}).values()},
             "last": seen.get(e, 0),
         }
         for e in seen

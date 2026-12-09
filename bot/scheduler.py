@@ -66,6 +66,9 @@ async def _periodic_auto_heal_loop(bot: Bot):
         await asyncio.sleep(120)
 
 IPLIMIT_PREFIX = "IPLIMIT:"
+# Jumlah cek berturut-turut yang harus melebihi limit sebelum dikunci (×60s).
+IP_GUARD_STRIKES = 3
+_over_strikes: dict[int, int] = {}
 
 
 async def enforce_ip_limits(bot: Bot) -> None:
@@ -119,6 +122,7 @@ async def enforce_ip_limits(bot: Bot) -> None:
                     "UPDATE accounts SET is_locked = 0, locked_until = '' WHERE id = ?", (acc_id,)
                 )
                 await db.commit()
+            _over_strikes.pop(acc_id, None)
             if acc_type == "ssh":
                 await lock_ssh_on_server(sid, uname, lock=False, password=secret)
             elif acc_type == "zivpn":
@@ -143,8 +147,15 @@ async def enforce_ip_limits(bot: Bot) -> None:
         elif acc_type == "zivpn":
             used = len(zivpn_ips) if len(zivpn_accounts) == 1 else 0
         else:
-            used = len(xray_sess.get(uname, {}).get("ips", ()))
+            # ips_now = prefix jaringan yang aktif 90 detik terakhir; IP seluler
+            # yang berganti saat reconnect tidak dihitung sebagai perangkat baru.
+            used = len(xray_sess.get(uname, {}).get("ips_now", ()))
         if used <= eff:
+            _over_strikes.pop(acc_id, None)
+            continue
+        # Anti false-positive: hanya kunci bila melebihi limit beberapa cek berturut.
+        _over_strikes[acc_id] = _over_strikes.get(acc_id, 0) + 1
+        if _over_strikes[acc_id] < IP_GUARD_STRIKES:
             continue
 
         if action == "notif":

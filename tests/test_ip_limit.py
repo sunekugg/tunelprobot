@@ -27,7 +27,7 @@ async def fake_eff(tg_id, acc_limit_ip=-1):
 sch.get_setting = fake_setting
 sch.get_effective_limit_ip = fake_eff
 sch.get_ssh_active_sessions = lambda: {"t-ssh": [(1, "1.1.1.1"), (2, "1.1.1.2"), (3, "1.1.1.3")]}
-sch.get_xray_sessions = lambda w=600: {"t-vless": {"conns": 3, "ips": {"8.8.8.8", "9.9.9.9", "7.7.7.7"}, "last": 1}}
+sch.get_xray_sessions = lambda w=600: {"t-vless": {"conns": 3, "ips": {"8.8.8.8", "9.9.9.9", "7.7.7.7"}, "ips_now": {"8.8.8.8", "9.9.9.9", "7.7.7.7"}, "last": 1}}
 sch.get_zivpn_online_ips = lambda: set()
 
 async def fake_lock(sid, uname, lock=True, password=""):
@@ -82,6 +82,12 @@ def row(uname):
 
 async def main():
     bot = FakeBot()
+    # strike 1 & 2: belum boleh kunci (anti false-positive 3 cek berturut)
+    await sch.enforce_ip_limits(bot)
+    assert row("t-ssh")[0] == 0, row("t-ssh")
+    await sch.enforce_ip_limits(bot)
+    assert row("t-ssh")[0] == 0, row("t-ssh")
+    calls.clear()
     await sch.enforce_ip_limits(bot)
     lock_ssh, lock_until_ssh, viol_ssh = row("t-ssh")
     assert lock_ssh == 1, row("t-ssh")
