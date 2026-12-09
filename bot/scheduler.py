@@ -157,6 +157,14 @@ async def enforce_ip_limits(bot: Bot) -> None:
         if used <= eff:
             _over_strikes.pop(acc_id, None)
             continue
+        # Jejak audit: IP apa saja yang dibaca saat melebihi limit.
+        try:
+            _ips = sorted((xray_api.get(uname) or {}).get("ips", []))[:20]
+            with open("/var/log/ip-limit-debug.log", "a") as _f:
+                _f.write(f"{now.strftime('%Y-%m-%d %H:%M:%S')} {acc_type} {uname} "
+                         f"used={used} limit={eff} ips={_ips}\n")
+        except Exception:
+            pass
         # Anti false-positive: hanya kunci bila melebihi limit beberapa cek berturut.
         _over_strikes[acc_id] = _over_strikes.get(acc_id, 0) + 1
         if _over_strikes[acc_id] == 1:
