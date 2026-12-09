@@ -2771,7 +2771,18 @@ async def _build_welcome_text_and_kb(uid: int, full_name: str, escape_custom: bo
         f"{status_box}\n\n"
         "Silakan pilih menu di bawah ini:"
     )
-    return text, main_menu_kb(await has_panel_access(uid))
+    kb = main_menu_kb(await has_panel_access(uid))
+    # Link admin & grup (opsional, diatur dari panel).
+    admin_link = (await get_setting("welcome_admin_link") or "").strip()
+    group_link = (await get_setting("welcome_group_link") or "").strip()
+    link_row = []
+    if admin_link and admin_link.lower().startswith(("http://", "https://", "tg://")):
+        link_row.append(InlineKeyboardButton(text="👨‍💻 Hubungi Admin", url=admin_link))
+    if group_link and group_link.lower().startswith(("http://", "https://", "tg://")):
+        link_row.append(InlineKeyboardButton(text="💬 Grup Komunitas", url=group_link))
+    if link_row:
+        kb.inline_keyboard.insert(0, link_row)
+    return text, kb
 
 @router.callback_query(F.data.in_({"server_info", "server_info_refresh"}))
 async def cb_server_info_enhanced(call: CallbackQuery):

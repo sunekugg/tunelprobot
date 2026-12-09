@@ -2674,9 +2674,16 @@ async def cb_adm_edit_welcome_unified(call: CallbackQuery, state: FSMContext):
         "📌 <b>Placeholder Otomatis:</b> <code>{name}</code>, <code>{id}</code>, <code>{used}/{max}</code>\n"
         f"🎨 <b>Status Media Welcome:</b> <code>{media_badge}</code>\n\n"
         "📋 <b>Teks Welcome Saat Ini:</b>\n"
-        f"<code>{html.escape(cur_wel) if cur_wel else 'Selamat datang di Layanan Manajemen Akun VPN Otomatis.'}</code>"
+        f"<code>{html.escape(cur_wel) if cur_wel else 'Selamat datang di Layanan Manajemen Akun VPN Otomatis.'}</code>\n\n"
+        "🔗 <b>Link di Welcome:</b>\n"
+        f"• Admin: <code>{html.escape((await get_setting('welcome_admin_link')) or '-')}</code>\n"
+        f"• Grup : <code>{html.escape((await get_setting('welcome_group_link')) or '-')}</code>"
     )
     btns = []
+    btns.append([
+        InlineKeyboardButton(text="👨‍💻 Link Admin", callback_data="adm_set_key:welcome_admin_link"),
+        InlineKeyboardButton(text="💬 Link Grup", callback_data="adm_set_key:welcome_group_link"),
+    ])
     if has_img or has_vid:
         btns.append([InlineKeyboardButton(text="🗑 Hapus Media Welcome (Gunakan Teks Saja)", callback_data="adm_del_welcome_img")])
     btns.append([InlineKeyboardButton(text="🔄 Reset Teks & Media ke Default", callback_data="adm_reset_welcome_default")])

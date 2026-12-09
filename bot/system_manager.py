@@ -1509,7 +1509,9 @@ async def send_account_topic_notification(
             isp_name = await get_server_isp()
         except Exception:
             isp_name = ""
-        isp_disp = html.escape((isp_name or "-")[:40])
+        # Buang prefix nomor AS (mis. "AS140443 PT Herza ...") di notifikasi.
+        isp_clean = re.sub(r"^AS\d+\s+", "", (isp_name or "").strip()) or "-"
+        isp_disp = html.escape(isp_clean[:40])
 
         try:
             me = await bot.get_me()
