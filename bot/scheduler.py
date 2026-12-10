@@ -287,8 +287,13 @@ async def enforce_ip_limits(bot: Bot) -> None:
     ssh_map = get_ssh_active_sessions()
     xray_api = get_xray_online_ips(120)
     if xray_api is None:
-        xray_api = {u: {"ips": v.get("ips_now") or v["ips"], "last": v["last"]}
-                    for u, v in get_xray_sessions(120).items()}
+        xray_api = {}
+    for u, v in get_xray_sessions(300).items():
+        if u in xray_api:
+            continue
+        ips = v.get("ips_now") or v["ips"]
+        if ips or v.get("last", 999) <= 300:
+            xray_api[u] = {"ips": ips, "count": len(ips), "last": v.get("last", 0)}
 
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         cur = await db.execute(

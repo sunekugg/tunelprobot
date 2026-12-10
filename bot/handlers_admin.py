@@ -723,8 +723,15 @@ async def _online_sources():
     zivpn_ips: set[str] = set()
     xray_api = get_xray_online_ips(120)
     if xray_api is None:
-        xray_api = {u: {"ips": v.get("ips_now") or v["ips"], "last": v["last"]}
-                    for u, v in get_xray_sessions(120).items()}
+        xray_api = {}
+    # Gabungkan dengan access.log (≤300s): sebagian user (mis. jalur gRPC) tidak
+    # tercatat di Stats API walau trafiknya masih jalan -> jangan tampil offline.
+    for u, v in get_xray_sessions(300).items():
+        if u in xray_api:
+            continue
+        ips = v.get("ips_now") or v["ips"]
+        if ips or v.get("last", 999) <= 300:
+            xray_api[u] = {"ips": ips, "count": len(ips), "last": v.get("last", 0)}
     g_lim = await get_setting("global_limit_ip")
     try:
         g_lim = int(g_lim)
@@ -780,6 +787,12 @@ async def cb_adm_online(call: CallbackQuery):
         async with db.execute("SELECT id, tg_id, acc_type, username, limit_ip, is_locked FROM accounts ORDER BY acc_type, username") as cur:
             rows = await cur.fetchall()
 
+    # Hanya akun yang masih ada di DB (buang sisa sesi akun yang sudah dihapus
+    # atau PID lama yang kebetulan dipakai ulang).
+    known = {r[3] for r in rows}
+    ssh_map = {u: v for u, v in ssh_map.items() if u in known}
+    xray_api = {u: v for u, v in xray_api.items() if u in known}
+
     online_entries: list[str] = []
     offline_entries: list[str] = []
     btns: list[list[InlineKeyboardButton]] = []
@@ -799,7 +812,9 @@ async def cb_adm_online(call: CallbackQuery):
         else:
             s = xray_api.get(uname)
             if s:
-                used = s.get("count", len(s["ips"]))
+                # Entry ada = user online walau IP aslinya tak terbaca (jalur
+                # gRPC/HTTPUpgrade di balik loopback) -> tampilkan minimal 1.
+                used = s.get("count", len(s["ips"])) or 1
                 ago = s.get("last")
             metric = "IP"
         online = used > 0
