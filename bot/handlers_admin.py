@@ -830,8 +830,8 @@ async def cb_adm_online(call: CallbackQuery):
             if ips:
                 shown = ", ".join(ips[:3])
                 extra = f" | IP {shown}" + (f" +{len(ips) - 3}" if len(ips) > 3 else "")
-        line = (f"{acc_type.upper()} · <code>{uname}</code> (ID: <code>{tg_id}</code>)\n"
-                f"   {badge} {count_txt}{extra}")
+        line = (f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n"
+                f"  └ {badge} {count_txt}{extra}")
         if online or is_locked:
             online_entries.append((line, acc_id, uname))
         else:
@@ -848,13 +848,16 @@ async def cb_adm_online(call: CallbackQuery):
     title = "🟢 <b>User Online</b>" if mode == "online" else "🔴 <b>User Offline</b>"
     lines = [f"👥 {title} — {total} akun\n"]
     if chunk:
-        start_no = page * ONLINE_PAGE_SIZE + 1
-        for idx, (text, _aid, _un) in enumerate(chunk, start_no):
-            lines.append(f"{idx}. {text}")
+        for i, (text, _aid, _un) in enumerate(chunk):
+            if i:
+                lines.append("")
+            lines.append(text)
     else:
         lines.append("<i>Tidak ada akun pada daftar ini.</i>")
     if pages > 1:
+        lines.append("")
         lines.append(f"<i>Halaman {page + 1}/{pages}</i>")
+    lines.append("")
     lines.append(f"<i>Total online saat ini: {online_count} akun</i>")
 
     for _, acc_id, uname in chunk:
