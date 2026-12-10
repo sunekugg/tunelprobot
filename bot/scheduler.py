@@ -25,6 +25,7 @@ from .system_manager import (
     remove_zivpn_on_server, add_zivpn_on_server,
     generate_portable_backup_sh, format_bytes_human, run_auto_heal_and_monitor,
     get_ssh_active_sessions, get_xray_sessions, get_xray_online_ips, get_zivpn_online_ips,
+    normalize_client_ip,
     get_server_isp,
 )
 from .db import get_effective_limit_ip
@@ -150,6 +151,8 @@ KICK_VERIFY_DELAY = 10
 _over_score: dict[int, int] = {}
 # PID sesi SSH pada pengecekan sebelumnya -> saring burst reconnect.
 _ssh_pid_prev: dict[int, set[int]] = {}
+# Prefix jaringan perangkat Xray pada pengecekan sebelumnya.
+_xray_dev_prev: dict[int, set[str]] = {}
 # acc_id -> (chat_id, message_id, teks_notif) supaya baris "Open -" bisa ditambahkan.
 _lock_msgs: dict[int, tuple[int, int, str]] = {}
 
@@ -170,7 +173,8 @@ def _pid_start_ts(pid: int) -> float | None:
 
 
 async def _multi_login_report(acc_type: str, uname: str, sid: int,
-                              ssh_map: dict, xray_api: dict) -> str:
+                              ssh_map: dict, xray_api: dict,
+                              used_devices: int | None = None) -> str:
     """Notif multi-login (HTML): <pre>DOMAIN/ISP</pre>, blockquote judul, daftar jam+IP."""
     srv = await get_server_by_id(sid)
     domain = (srv or {}).get("domain") or DOMAIN
@@ -183,8 +187,14 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
                 continue  # sesi via SlowDNS tidak membawa IP klien
             rows.append((_pid_start_ts(pid) or time.time(), ip))
     else:
-        for ip, seen in (xray_api.get(uname) or {}).get("entries", []):
-            rows.append((float(seen), ip))
+        _info = xray_api.get(uname) or {}
+        _entries = _info.get("entries")
+        if _entries:
+            for ip, seen in _entries:
+                rows.append((float(seen), ip))
+        else:
+            for ip in _info.get("ips", ()):  # tanpa timestamp: pakai daftar IP
+                rows.append((time.time(), ip))
     rows.sort()
     # ISP = provider VPS (bukan ISP IP klien).
     try:
@@ -199,7 +209,11 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
         f"✓ {html.escape(uname)}",
     ]
     if not rows:
-        lines.append(f"<i>(IP klien tidak tersedia — {total_sess} sesi lewat SlowDNS)</i>")
+        if acc_type == "ssh":
+            lines.append(f"<i>(IP klien tidak tersedia — {total_sess} sesi lewat SlowDNS)</i>")
+        else:
+            n_dev = used_devices or 0
+            lines.append(f"<i>({n_dev} perangkat terdeteksi — detail IP tidak terbaca)</i>")
     for ts, ip in rows:
         safe_ip = html.escape(ip)
         lines.append(f'{_fmt_clock(ts)} <a href="https://ipinfo.io/{safe_ip}">{safe_ip}</a>')
@@ -365,7 +379,16 @@ async def enforce_ip_limits(bot: Bot) -> None:
             # ips_now = prefix jaringan yang aktif 90 detik terakhir; IP seluler
             # yang berganti saat reconnect tidak dihitung sebagai perangkat baru.
             _xr = xray_api.get(uname) or {}
-            used = _xr.get("count", len(_xr.get("ips", ())))
+            _keys = set()
+            for _ip in _xr.get("ips", ()):
+                _norm = normalize_client_ip(_ip)
+                if _norm:
+                    _keys.add(_norm[0])
+            _prev = _xray_dev_prev.get(acc_id)
+            _xray_dev_prev[acc_id] = _keys
+            # Butuh perangkat yang sama muncul di 2 pengecekan berturut: perpindahan
+            # WiFi<->seluler (IP berubah) tidak dihitung sebagai perangkat baru.
+            used = len(_keys & _prev) if _prev is not None else 0
         if used <= eff:
             # Skor meluruh, tidak langsung nol: PID koneksi SSH dan IP seluler
             # naik-turun, reset keras membuat pelanggaran tak pernah terkunci.
@@ -415,7 +438,7 @@ async def enforce_ip_limits(bot: Bot) -> None:
             await sync_xray_by_server(sid)
             await _kick_xray(uname)
         try:
-            _text = await _multi_login_report(acc_type, uname, sid, ssh_map, xray_api)
+            _text = await _multi_login_report(acc_type, uname, sid, ssh_map, xray_api, used)
             _full = await _send_lock_notice(bot, acc_id, tg_id, _text)
             if _full:
                 _ref = _lock_msgs.get(acc_id)
