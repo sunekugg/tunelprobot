@@ -220,16 +220,18 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
     return "\n".join(lines)
 
 
-async def _send_lock_notice(bot, acc_id, chat_id, base_text: str) -> str:
+async def _send_lock_notice(bot, acc_id, chat_id, base_text: str, dur_min: int = 15) -> str:
     """Kirim notif multi-login; simpan agar blok Lock/Open bisa dilengkapi."""
-    lock_hm = now_wib().strftime("%H:%M:%S")
-    text = f"{base_text}\n\n<blockquote>Lock - {lock_hm}</blockquote>"
+    now_dt = now_wib()
+    lock_hm = now_dt.strftime("%H:%M:%S")
+    open_hm = (now_dt + datetime.timedelta(minutes=max(1, int(dur_min or 15)))).strftime("%H:%M:%S")
+    text = f"{base_text}\n\n<blockquote>Lock - {lock_hm}\nOpen - {open_hm}</blockquote>"
     try:
         msg = await bot.send_message(
             chat_id=chat_id, text=text,
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
-        _lock_msgs[acc_id] = (chat_id, msg.message_id, base_text, lock_hm)
+        _lock_msgs[acc_id] = (chat_id, msg.message_id, base_text, lock_hm, open_hm)
         return text
     except Exception:
         return ""
@@ -328,6 +330,10 @@ async def enforce_ip_limits(bot: Bot) -> None:
          n_text, n_chat, n_msg) in rows:
         if acc_type == "zivpn":
             continue  # ZiVPN (UDP) tidak punya hitungan sesi per akun → dikecualikan
+        if acc_type != "ssh":
+            # Xray/SlowDNS tidak bisa memastikan IP asli klien (selalu 127.0.0.1
+            # atau IP resolve DNS) → jangan pernah menegakkan/notif multi-login.
+            continue
         eff = await get_effective_limit_ip(tg_id, acc_lim)
         if eff <= 0:
             continue
@@ -439,7 +445,7 @@ async def enforce_ip_limits(bot: Bot) -> None:
             await _kick_xray(uname)
         try:
             _text = await _multi_login_report(acc_type, uname, sid, ssh_map, xray_api, used)
-            _full = await _send_lock_notice(bot, acc_id, tg_id, _text)
+            _full = await _send_lock_notice(bot, acc_id, tg_id, _text, dur_min)
             if _full:
                 _ref = _lock_msgs.get(acc_id)
                 try:

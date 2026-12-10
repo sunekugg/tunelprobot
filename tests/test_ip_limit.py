@@ -115,10 +115,11 @@ async def main():
     assert lock_until_ssh.startswith("IPLIMIT:"), row("t-ssh")
     assert viol_ssh == 1
     assert ("ssh_lock", "t-ssh", True) in calls
-    assert row("t-vless")[0] == 1, row("t-vless")
-    assert ("xray_sync", 1) in calls
-    assert sum("Multi Login" in m[1] for m in bot.msgs) == 2, bot.msgs  # hanya ke user
-    assert sum("Lock - " in m[1] for m in bot.msgs) == 2, bot.msgs
+    # Xray tidak lagi ditegakkan/notif (IP asli tak bisa dipastikan)
+    assert row("t-vless")[0] == 0, row("t-vless")
+    assert sum("Multi Login" in m[1] for m in bot.msgs) == 1, bot.msgs  # hanya akun SSH
+    assert sum("Lock - " in m[1] for m in bot.msgs) == 1, bot.msgs
+    assert any("Open - " in m[1] for m in bot.msgs), bot.msgs  # estimasi open langsung
     assert all("<blockquote>" in m[1] for m in bot.msgs if "Multi Login" in m[1])
 
     # uji flapping: over, under, over, over, over -> skor 3 -> terkunci
