@@ -175,6 +175,8 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
     rows: list[tuple[float, str]] = []
     if acc_type == "ssh":
         for pid, ip in ssh_map.get(uname, []):
+            if ip in ("127.0.0.1", "::1"):
+                continue  # sesi via SlowDNS tidak membawa IP klien
             rows.append((_pid_start_ts(pid) or time.time(), ip))
     else:
         for ip, seen in (xray_api.get(uname) or {}).get("entries", []):
@@ -182,7 +184,7 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
     rows.sort()
     # ISP = provider VPS (bukan ISP IP klien).
     try:
-        isp = await get_server_isp()
+        isp = re.sub(r"^AS\d+\s+", "", (await get_server_isp() or "").strip())
     except Exception:
         isp = ""
     head = f"<pre>DOMAIN : {html.escape(domain)}\nISP    : {html.escape(isp or '-')}</pre>"
@@ -192,6 +194,8 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
         "",
         f"✓ {html.escape(uname)}",
     ]
+    if not rows:
+        lines.append("<i>(IP klien tidak tersedia — sesi lewat SlowDNS)</i>")
     for ts, ip in rows:
         safe_ip = html.escape(ip)
         lines.append(f'{_fmt_clock(ts)} <a href="https://ipinfo.io/{safe_ip}">{safe_ip}</a>')

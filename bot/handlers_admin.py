@@ -708,6 +708,49 @@ async def cb_adm_del_all_confirm(call: CallbackQuery):
     await call.answer(f"🗑 Seluruh {len(rows)} akun berhasil dihapus bersih!", show_alert=True)
     await _render_admin_home(call)
 
+_ONLINE_CACHE: dict = {"ts": 0.0, "ssh": None, "xray": None, "zivpn": set(),
+                        "global_lim": 0, "user_lim": {}}
+
+
+async def _online_sources():
+    """Sumber data panel online, di-cache 8 detik agar Refresh tidak berat."""
+    now = time.time()
+    if _ONLINE_CACHE["ssh"] is not None and now - _ONLINE_CACHE["ts"] < 8:
+        return _ONLINE_CACHE
+    ssh_map = get_ssh_active_sessions()
+    # ZiVPN sudah tidak dipakai (satu akun SSH = satu login UDP): membaca tabel
+    # conntrack 63k baris butuh ~26s, jadi tidak lagi dipanggil dari panel.
+    zivpn_ips: set[str] = set()
+    xray_api = get_xray_online_ips(120)
+    if xray_api is None:
+        xray_api = {u: {"ips": v.get("ips_now") or v["ips"], "last": v["last"]}
+                    for u, v in get_xray_sessions(120).items()}
+    g_lim = await get_setting("global_limit_ip")
+    try:
+        g_lim = int(g_lim)
+    except (TypeError, ValueError):
+        g_lim = 0
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute("SELECT tg_id, COALESCE(custom_limit_ip, -1) FROM users") as cur:
+            user_lim = {int(r[0]): int(r[1]) for r in await cur.fetchall()}
+    _ONLINE_CACHE.update({"ts": now, "ssh": ssh_map, "xray": xray_api, "zivpn": zivpn_ips,
+                          "global_lim": g_lim, "user_lim": user_lim})
+    return _ONLINE_CACHE
+
+
+def _eff_limit(acc_lim, tg_id: int) -> int:
+    """Sama dengan get_effective_limit_ip tapi tanpa query DB per akun."""
+    try:
+        if acc_lim is not None and int(acc_lim) >= 0:
+            return int(acc_lim)
+    except (TypeError, ValueError):
+        pass
+    v = _ONLINE_CACHE["user_lim"].get(int(tg_id), -1)
+    if v is not None and int(v) >= 0:
+        return int(v)
+    return int(_ONLINE_CACHE.get("global_lim") or 0)
+
+
 ONLINE_PAGE_SIZE = 8
 
 
@@ -729,14 +772,10 @@ async def cb_adm_online(call: CallbackQuery):
         except ValueError:
             page = 0
 
-    ssh_map = get_ssh_active_sessions()
-    zivpn_ips = get_zivpn_online_ips()
-    # Xray: sumber utama Stats API (IP asli + lastSeen), fallback access.log.
-    xray_api = get_xray_online_ips(120)
-    if xray_api is None:
-        xray_sess = get_xray_sessions(120)
-        xray_api = {u: {"ips": v.get("ips_now") or v["ips"], "last": v["last"]}
-                    for u, v in xray_sess.items()}
+    src = await _online_sources()
+    ssh_map = src["ssh"]
+    zivpn_ips = src["zivpn"]
+    xray_api = src["xray"]
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         async with db.execute("SELECT id, tg_id, acc_type, username, limit_ip, is_locked FROM accounts ORDER BY acc_type, username") as cur:
             rows = await cur.fetchall()
@@ -747,7 +786,7 @@ async def cb_adm_online(call: CallbackQuery):
     online_count = 0
 
     for acc_id, tg_id, acc_type, uname, acc_lim, is_locked in rows:
-        eff_lim = await get_effective_limit_ip(tg_id, acc_lim)
+        eff_lim = _eff_limit(acc_lim, tg_id)
         used = 0
         ago = None
         if acc_type == "ssh":
@@ -766,7 +805,7 @@ async def cb_adm_online(call: CallbackQuery):
         online = used > 0
         if online:
             online_count += 1
-        if used > 1:
+        if used > 1 and used > (eff_lim if eff_lim else 10**6):
             try:
                 _ips = sorted((xray_api.get(uname) or {}).get("ips", []))[:15]
                 with open("/var/log/ip-limit-debug.log", "a") as _f:

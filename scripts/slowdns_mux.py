@@ -34,13 +34,21 @@ XRAY_WS = {
     "trojan": 10001,
 }
 
+# HTTPUpgrade (tanpa frame WebSocket → overhead lebih kecil, lebih cepat di
+# terowongan DNS). Path klien: /upvless, /upvmess, /uptrojan.
+XRAY_UPGRADE = {
+    "vmess": 10009,
+    "vless": 10006,
+    "trojan": 10003,
+}
+
 # TLS terminator (nginx) utk SSH SSL / Xray di atas TLS — jalur PROXY v2.
 TLS_BACKEND_HOST = "127.0.0.1"
 TLS_BACKEND_PORT = 10445
 
 # Klien SSH menunggu banner server (tidak kirim apa pun lebih dulu). Tanpa batas
 # ini handshake SSH via SlowDNS deadlock.
-SSH_SILENCE_TIMEOUT = 1.5
+SSH_SILENCE_TIMEOUT = 0.4  # klien SSH menunggu banner: jangan tunda lama
 HTTP_READ_TIMEOUT = 5.0
 
 HTTP_METHODS = (b"GET ", b"POST ", b"PUT ", b"HEAD ", b"OPTIONS ",
@@ -66,6 +74,9 @@ def _route_from_bytes(initial: bytes) -> str:
     for m in HTTP_METHODS:
         if initial.startswith(m):
             lower = initial.lower()
+            for proto, _port in XRAY_UPGRADE.items():
+                if b" /up" + proto.encode() in initial[:512]:
+                    return f"xray-upgrade-{proto}"
             for proto, _port in XRAY_WS.items():
                 # cocokkan path /<proto> di request line ATAU header path
                 if (b" /" + proto.encode() + b" " in initial[:512]
@@ -90,6 +101,11 @@ def _route_from_bytes(initial: bytes) -> str:
 async def _target_for(label: str) -> tuple[str, int]:
     if label == "tls":
         return TLS_BACKEND_HOST, TLS_BACKEND_PORT
+    if label.startswith("xray-upgrade-"):
+        proto = label.split("-", 2)[2]
+        if proto in XRAY_UPGRADE:
+            return "127.0.0.1", XRAY_UPGRADE[proto]
+        return "", 0
     if label.startswith("xray-"):
         proto = label.split("-", 1)[1]
         if proto in XRAY_WS:
@@ -149,29 +165,36 @@ async def handle(client_reader: asyncio.StreamReader,
     label = None
     replied = b""
 
-    # 1) SSH klien diam -> dropbear duluan.
-    try:
-        first = await asyncio.wait_for(client_reader.read(4096), SSH_SILENCE_TIMEOUT)
-    except asyncio.TimeoutError:
-        first = b""
-    if first:
-        buf += first
-        label = _route_from_bytes(bytes(buf))
+    # 1) Baca probe awal. HTTP/WS/Upgrade sering datang terpotong-potong lewat
+    #    terowongan DNS, jadi tunggu sampai header lengkap (\r\n\r\n) sebelum
+    #    memutuskan rute; jangan menebak dari potongan pertama.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + SSH_SILENCE_TIMEOUT
+    http_prefixes = tuple(m[:2] for m in HTTP_METHODS)
+    while True:
+        remain = deadline - loop.time()
+        if remain <= 0:
+            break
+        try:
+            chunk = await asyncio.wait_for(client_reader.read(4096), remain)
+        except asyncio.TimeoutError:
+            break
+        if not chunk:
+            break
+        buf += chunk
+        data = bytes(buf)
+        if data.startswith(b"SSH-"):
+            break
+        if data[:2] in http_prefixes or data.startswith(HTTP_METHODS):
+            if b"\r\n\r\n" in data or len(data) >= 8192:
+                break
+            deadline = loop.time() + HTTP_READ_TIMEOUT  # beri waktu header penuh
+            continue
+        if len(data) >= 16:
+            break
 
-    # 2) Kalau rute butuh byte lebih / belum terbaca HTTP penuh, baca lanjut.
-    if label in (None, "dropbear-ssh"):
-        pass  # keputusan final: dropbear
-    else:
-        need_more = label.endswith("101") or label.startswith("xray-")
-        if need_more and b"\r\n\r\n" not in bytes(buf):
-            try:
-                extra = await asyncio.wait_for(
-                    client_reader.read(4096), HTTP_READ_TIMEOUT)
-                if extra:
-                    buf += extra
-                    label = _route_from_bytes(bytes(buf))
-            except asyncio.TimeoutError:
-                pass
+    if buf:
+        label = _route_from_bytes(bytes(buf))
 
     if label is None:
         label = "dropbear-ssh"

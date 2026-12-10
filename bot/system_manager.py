@@ -2631,25 +2631,41 @@ def get_xray_devices(window_seconds: int = 120) -> dict[str, dict]:
     return out
 
 
-def get_zivpn_online_ips() -> set[str]:
-    """IP klien ZiVPN (UDP :5667) dari tabel conntrack.
+_ZIVPN_IPS_CACHE: dict = {"ts": 0.0, "ips": set()}
 
-    zivpn tak menulis log auth per user, jadi satu-satunya jejak sesi adalah
-    flow UDP di /proc/net/nf_conntrack. Tidak bisa dipetakan per akun (auth
-    hanya password) — dipakai sebagai status online bila hanya ada 1 akun.
+
+def get_zivpn_online_ips(ttl: int = 30) -> set[str]:
+    """IP klien ZiVPN (UDP :5667) dari tabel conntrack — di-cache `ttl` detik.
+
+    Tabel conntrack bisa puluhan ribu baris; parsing tiap render panel membuat
+    bot terasa berat (dulu ~26s/cek). Sekarang dibaca sebagai bytes dengan
+    pengecekan substring sederhana + cache.
     """
+    now = time.time()
+    if now - _ZIVPN_IPS_CACHE["ts"] < ttl:
+        return set(_ZIVPN_IPS_CACHE["ips"])
     ips: set[str] = set()
     try:
-        with open("/proc/net/nf_conntrack", "r", errors="ignore") as f:
-            for line in f:
-                if " dport=5667" not in line or line.split()[2:3] != ["udp"]:
-                    continue
-                m = re.search(r"src=(\S+) dst=(\S+) sport=\d+ dport=5667", line)
-                if m and m.group(1) != m.group(2):
-                    ips.add(m.group(1))
+        with open("/proc/net/nf_conntrack", "rb") as f:
+            data = f.read()
+        for line in data.splitlines():
+            if b"dport=5667" not in line or b" udp " not in line:
+                continue
+            src = dst = None
+            for tok in line.split():
+                if tok.startswith(b"src="):
+                    src = tok[4:]
+                elif tok.startswith(b"dst="):
+                    dst = tok[4:]
+            if src and dst and src != dst and b" dport=5667" in line:
+                try:
+                    ips.add(src.decode())
+                except Exception:
+                    pass
     except Exception:
         return set()
-    return ips
+    _ZIVPN_IPS_CACHE.update({"ts": now, "ips": ips})
+    return set(ips)
 
 
 def get_xray_sessions(window_seconds: int = 600, ip_window_seconds: int | None = None) -> dict[str, dict]:
