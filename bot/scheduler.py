@@ -148,6 +148,8 @@ async def send_expired_report(bot: Bot, by_type: dict[str, list[tuple[str, str]]
 # Jeda verifikasi setelah user Xray/zivpn dicabut: kalau masih online, service direstart.
 KICK_VERIFY_DELAY = 10
 _over_score: dict[int, int] = {}
+# PID sesi SSH pada pengecekan sebelumnya -> saring burst reconnect.
+_ssh_pid_prev: dict[int, set[int]] = {}
 # acc_id -> (chat_id, message_id, teks_notif) supaya baris "Open -" bisa ditambahkan.
 _lock_msgs: dict[int, tuple[int, int, str]] = {}
 
@@ -350,7 +352,13 @@ async def enforce_ip_limits(bot: Bot) -> None:
 
         # --- hitung pemakaian ---
         if acc_type == "ssh":
-            used = len(ssh_map.get(uname, []))
+            cur_pids = {int(pid) for pid, _ in ssh_map.get(uname, []) if pid}
+            prev_pids = _ssh_pid_prev.get(acc_id)
+            _ssh_pid_prev[acc_id] = cur_pids
+            # Hanya sesi yang bertahan di dua pengecekan (~30s) yang dihitung,
+            # supaya burst reconnect (1 HP buka/tutup sesi cepat) tidak dianggap
+            # banyak perangkat.
+            used = len(cur_pids & prev_pids) if prev_pids is not None else 0
         else:
             # ips_now = prefix jaringan yang aktif 90 detik terakhir; IP seluler
             # yang berganti saat reconnect tidak dihitung sebagai perangkat baru.

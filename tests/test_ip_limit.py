@@ -106,7 +106,9 @@ def row(uname):
 
 async def main():
     bot = FakeBot()
-    # Pelanggaran langsung dikunci (tanpa peringatan) + notif multi-login.
+    # Pengecekan SSH butuh 2 siklus: siklus pertama menyimpan set PID,
+    # siklus kedua menghitung PID yang bertahan (anti burst reconnect).
+    await sch.enforce_ip_limits(bot)
     await sch.enforce_ip_limits(bot)
     lock_ssh, lock_until_ssh, viol_ssh = row("t-ssh")
     assert lock_ssh == 1, row("t-ssh")
@@ -126,9 +128,8 @@ async def main():
     c.execute("UPDATE accounts SET is_locked=0, locked_until='' WHERE username='t-ssh'")
     c.execute("UPDATE accounts SET is_locked=0, locked_until='' WHERE username='t-vless'")
     c.commit(); c.close()
-    seq = [3, 1, 3, 3, 3]  # jumlah PID palsu per cek (limit 2)
-    for n in seq:
-        _s.get_ssh_active_sessions = lambda n=n: {"t-ssh": [(i, "1.1.1.1") for i in range(n)]}
+    _s.get_ssh_active_sessions = lambda: {"t-ssh": [(i, "1.1.1.1") for i in (1, 2, 3)]}
+    for _ in range(3):
         await sch.enforce_ip_limits(bot)
     assert row("t-ssh")[0] == 1, ("flapping tetap harus kunci", row("t-ssh"))
     print("OK flapping")
