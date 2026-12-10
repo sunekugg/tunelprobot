@@ -175,8 +175,10 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
     srv = await get_server_by_id(sid)
     domain = (srv or {}).get("domain") or DOMAIN
     rows: list[tuple[float, str]] = []
+    total_sess = 0
     if acc_type == "ssh":
         for pid, ip in ssh_map.get(uname, []):
+            total_sess += 1
             if ip in ("127.0.0.1", "::1"):
                 continue  # sesi via SlowDNS tidak membawa IP klien
             rows.append((_pid_start_ts(pid) or time.time(), ip))
@@ -197,7 +199,7 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
         f"✓ {html.escape(uname)}",
     ]
     if not rows:
-        lines.append("<i>(IP klien tidak tersedia — sesi lewat SlowDNS)</i>")
+        lines.append(f"<i>(IP klien tidak tersedia — {total_sess} sesi lewat SlowDNS)</i>")
     for ts, ip in rows:
         safe_ip = html.escape(ip)
         lines.append(f'{_fmt_clock(ts)} <a href="https://ipinfo.io/{safe_ip}">{safe_ip}</a>')
