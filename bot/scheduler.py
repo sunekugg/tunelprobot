@@ -294,13 +294,15 @@ async def enforce_ip_limits(bot: Bot) -> None:
         cur = await db.execute(
             "SELECT id, tg_id, acc_type, username, limit_ip, is_locked, "
             "COALESCE(locked_until,''), COALESCE(violations,0), COALESCE(server_id,1), "
-            "COALESCE(password_or_uuid,'') FROM accounts"
+            "COALESCE(password_or_uuid,''), COALESCE(notify_text,''), "
+            "COALESCE(notify_chat,0), COALESCE(notify_msg,0) FROM accounts"
         )
         rows = await cur.fetchall()
 
     now = datetime.datetime.now()
 
-    for acc_id, tg_id, acc_type, uname, acc_lim, locked, locked_until, viol, sid, secret in rows:
+    for (acc_id, tg_id, acc_type, uname, acc_lim, locked, locked_until, viol, sid, secret,
+         n_text, n_chat, n_msg) in rows:
         if acc_type == "zivpn":
             continue  # ZiVPN (UDP) tidak punya hitungan sesi per akun → dikecualikan
         eff = await get_effective_limit_ip(tg_id, acc_lim)
@@ -400,6 +402,17 @@ async def enforce_ip_limits(bot: Bot) -> None:
         try:
             _text = await _multi_login_report(acc_type, uname, sid, ssh_map, xray_api)
             _full = await _send_lock_notice(bot, acc_id, tg_id, _text)
+            if _full:
+                _ref = _lock_msgs.get(acc_id)
+                try:
+                    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+                        await db.execute(
+                            "UPDATE accounts SET notify_chat = ?, notify_msg = ?, notify_text = ? WHERE id = ?",
+                            ((_ref[0] if _ref else tg_id), (_ref[1] if _ref else 0), _full, acc_id),
+                        )
+                        await db.commit()
+                except Exception:
+                    pass
             # Salinan ke grup/topic bila target notifikasi diarahkan ke topic.
             if _full and (await get_setting("alert_target") or "admin").strip().lower() == "topic":
                 from .login_notifier import send_alert

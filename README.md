@@ -3,11 +3,11 @@
 Bot Telegram untuk mengelola akun tunneling: **SSH, VMess, VLESS, Trojan**, dan
 protokol **UDP** (SlowDNS, UDP-Custom, UDPGW, ZiVPN) — lengkap dengan installer
 VPS satu jalan, panel user & admin, multi-VPS via SSH key, notifikasi topic,
-auto backup, dan auto-expired.
+auto backup, auto-expired, serta penegakan limit IP per akun.
 
 | | |
 |---|---|
-| Versi | 1.1.0 |
+| Versi | 1.2.0 |
 | Bahasa | Python 3.10+ (aiogram 3) |
 | Target OS | Ubuntu 22.04 (teruji), Debian 11+ |
 | Zona waktu | `Asia/Jakarta` (WIB) — semua expired dihitung dalam WIB |
@@ -21,10 +21,23 @@ auto backup, dan auto-expired.
 |----------|-----------|------------|
 | SSH | Dropbear 2019.78 (port 90 / 109 / 143) | akun user biasa |
 | Trojan / VLESS / VMess | Xray (WS + gRPC + WS upgrade) | akun Xray, sync via hot-sync |
-| SlowDNS (VayDNS) | DNS-over-UDP `:53` → `:5300` | tunnel via DNS, mux multi-protokol |
+| SlowDNS (VayDNS) | DNS-over-UDP `:53` dan `:5300` | tunnel via DNS; mux memilah SSH ke Dropbear `:90` dan Xray WS/HTTPUpgrade (tanpa TLS) di NS yang sama |
 | UDP-Custom | UDP `1-65535` → `:36712` | UDP mentah |
 | UDPGW (badvpn) | UDP `:7300` | UDP gateway |
-| ZiVPN | UDP `6000-19999` → `:5667` | UDP proxy, auth password |
+| ZiVPN | UDP `6000-19999` → `:5667` | menempel otomatis ke akun SSH — username SSH = password ZiVPN (tanpa menu terpisah) |
+
+---
+
+## Notifikasi & penegakan
+
+| Fitur | Isi |
+|-------|-----|
+| Account Expired | satu pesan per protokol: `DOMAIN`/`ISP` (tanpa prefix AS), daftar `username | YYYY-MM-DD`, `Total` di akhir; juga dikirim ke user |
+| Multi Login | akun melebihi limit IP → kunci sementara + laporan `DOMAIN`/`ISP`, daftar jam + IP (tautan ipinfo), blok `Lock - jam` lalu `Open - jam` pada pesan yang sama |
+| Tukar Protokol / Pindah Server | notifikasi aktivitas berisi detail perubahan + pelaku |
+| Target | panel admin: DM admin atau Grup/Topic (`alert_target`) |
+| Limit IP | SSH per PID (sesi), Xray per prefix jaringan (IPv4 `/16`, IPv6 `/64`); pelanggaran memutus sesi lalu kunci `lock_duration_min` |
+| Masa jabatan admin | admin terbatas otomatis dicabut saat `users.admin_until` lewat |
 
 ---
 
@@ -125,11 +138,14 @@ tunnel-bot.service   unit systemd
 ## Uji
 
 ```bash
-.venv/bin/python tests/test_zivpn.py
-.venv/bin/python tests/test_udp_stack.py
-.venv/bin/python tests/test_slowdns_mux.py
-.venv/bin/python tests/test_referral.py
+for f in tests/test_*.py; do .venv/bin/python "$f" || echo "FAIL $f"; done
 ```
+
+Uji yang tersedia: `test_udp_stack`, `test_slowdns_mux`, `test_slowdns_record_type`,
+`test_ip_limit`, `test_admin_add_duration`, `test_admin_self_manage`,
+`test_create_limit_ip`, `test_expired_report`, `test_zivpn_ssh_integration`,
+`test_referral`, `test_zivpn`, `test_hc_profile`. Beberapa uji menyentuh
+`/etc/zivpn/config.json` dan SQLite produksi — jalankan di VPS, bukan di laptop.
 
 ---
 
@@ -137,10 +153,10 @@ tunnel-bot.service   unit systemd
 
 | Path | Isi |
 |------|-----|
-| `/etc/tunnel-bot/data.db` | SQLite (akun, server, setting, log, referral) |
+| `/etc/tunnel-bot/data.db` | SQLite (akun, server, setting, log, admin) |
+| `/etc/zivpn/config.json` | daftar password UDP ZiVPN — disinkronkan dari akun SSH |
 | `/etc/tunnel-bot/config.env` | `BOT_TOKEN`, `ADMIN_IDS`, `DOMAIN`, `DB_PATH`, `XRAY_CONFIG`, `XRAY_ACCESS_LOG`, `PREFIKS_USERNAME`, `TZ` |
 | `/usr/local/etc/xray/config.json` | config kanonik Xray (di-symlink dari `/etc/xray/config.json`) |
-| `/etc/zivpn/config.json` | auth password ZiVPN |
 | `/usr/local/bin/xray-hot-sync.py` | script hot-sync akun Xray |
 | `/root/node-agent-setup.sh` | setup node VPS tambahan |
 | `/var/log/tunnel-bot-deploy.log` | log installer |

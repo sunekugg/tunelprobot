@@ -826,15 +826,19 @@ async def cb_adm_online(call: CallbackQuery):
         if ago is not None:
             extra = f" | aktif {ago}s lalu" if ago < 60 else f" | aktif {ago // 60} mnt lalu"
         elif acc_type == "ssh" and online:
-            ips = {ip for _, ip in ssh_map.get(uname, []) if ip not in ("127.0.0.1", "::1")}
-            extra = f" | IP {', '.join(sorted(ips))}" if ips else ""
-        line = (f"• <b>{acc_type.upper()}</b> <code>{uname}</code> (ID: <code>{tg_id}</code>)\n"
-                f"  └ {badge} {count_txt}{extra}")
+            ips = sorted({ip for _, ip in ssh_map.get(uname, []) if ip not in ("127.0.0.1", "::1")})
+            if ips:
+                shown = ", ".join(ips[:3])
+                extra = f" | IP {shown}" + (f" +{len(ips) - 3}" if len(ips) > 3 else "")
+        line = (f"{acc_type.upper()} · <code>{uname}</code> (ID: <code>{tg_id}</code>)\n"
+                f"   {badge} {count_txt}{extra}")
         if online or is_locked:
             online_entries.append((line, acc_id, uname))
         else:
             offline_entries.append((line, acc_id, uname))
 
+    online_entries.sort(key=lambda x: (x[2] or ""))
+    offline_entries.sort(key=lambda x: (x[2] or ""))
     items = online_entries if mode == "online" else offline_entries
     total = len(items)
     pages = max(1, (total + ONLINE_PAGE_SIZE - 1) // ONLINE_PAGE_SIZE)
@@ -844,12 +848,14 @@ async def cb_adm_online(call: CallbackQuery):
     title = "🟢 <b>User Online</b>" if mode == "online" else "🔴 <b>User Offline</b>"
     lines = [f"👥 {title} — {total} akun\n"]
     if chunk:
-        lines.extend(t for t, _, _ in chunk)
+        start_no = page * ONLINE_PAGE_SIZE + 1
+        for idx, (text, _aid, _un) in enumerate(chunk, start_no):
+            lines.append(f"{idx}. {text}")
     else:
         lines.append("<i>Tidak ada akun pada daftar ini.</i>")
     if pages > 1:
-        lines.append(f"\n<i>Halaman {page + 1}/{pages}</i>")
-    lines.append(f"\n<i>Total online saat ini: {online_count} akun</i>")
+        lines.append(f"<i>Halaman {page + 1}/{pages}</i>")
+    lines.append(f"<i>Total online saat ini: {online_count} akun</i>")
 
     for _, acc_id, uname in chunk:
         btns.append([InlineKeyboardButton(text=f"⚙️ Kelola: {uname}", callback_data=f"adm_acc_detail:{acc_id}")])
