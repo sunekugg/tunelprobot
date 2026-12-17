@@ -139,6 +139,7 @@ async def init_db():
             "ALTER TABLE accounts ADD COLUMN locked_until TEXT DEFAULT ''",
             "ALTER TABLE accounts ADD COLUMN violations INTEGER DEFAULT 0",
             "ALTER TABLE accounts ADD COLUMN notified_h1 INTEGER DEFAULT 0",
+            "ALTER TABLE accounts ADD COLUMN last_seen TEXT DEFAULT ''",
             "ALTER TABLE servers ADD COLUMN quota_gb REAL DEFAULT 0",
             "ALTER TABLE servers ADD COLUMN used_bytes INTEGER DEFAULT 0",
             "ALTER TABLE servers ADD COLUMN speed_mbps INTEGER DEFAULT 0",

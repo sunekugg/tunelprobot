@@ -504,6 +504,36 @@ async def revoke_expired_admins(bot: Bot) -> None:
                 pass
 
 
+async def stamp_last_seen() -> int:
+    """Catat last_seen untuk akun yang sedang online (SSH + Xray API).
+
+    Dipakai fitur hapus akun offline: tanpa ini tidak ada data "terakhir terlihat".
+    """
+    online: set[str] = set(get_ssh_active_sessions().keys())
+    xr = get_xray_online_ips(120)
+    if xr:
+        online |= set(xr.keys())
+    if not online:
+        return 0
+    ts = now_wib().strftime("%Y-%m-%d %H:%M:%S")
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        await db.executemany(
+            "UPDATE accounts SET last_seen = ? WHERE username = ?", [(ts, u) for u in online]
+        )
+        await db.commit()
+    return len(online)
+
+
+async def _periodic_last_seen_loop(bot: Bot):
+    await asyncio.sleep(150)
+    while True:
+        try:
+            await stamp_last_seen()
+        except Exception as e:
+            print(f"[LAST-SEEN LOOP ERROR] {e}")
+        await asyncio.sleep(300)
+
+
 async def _periodic_admin_expiry_loop(bot: Bot):
     await asyncio.sleep(120)
     while True:
@@ -519,6 +549,7 @@ async def scheduler_loop(bot: Bot):
     asyncio.create_task(_periodic_auto_heal_loop(bot))
     asyncio.create_task(_periodic_ip_guard_loop(bot))
     asyncio.create_task(_periodic_admin_expiry_loop(bot))
+    asyncio.create_task(_periodic_last_seen_loop(bot))
     from .login_notifier import periodic_online_report_loop
     asyncio.create_task(periodic_online_report_loop(bot))
 

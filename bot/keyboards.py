@@ -18,6 +18,7 @@ def admin_menu_kb(bot_enabled: bool = True) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="🌐 Kelola Server VPS, Speed & Cek Komponen", callback_data="adm_servers")],
         [InlineKeyboardButton(text="👤 Kelola User & ID", callback_data="adm_users"), InlineKeyboardButton(text="🔐 Kelola Akun, Kuota & Speed", callback_data="adm_accounts")],
         [InlineKeyboardButton(text="🧹 Hapus Akun Expired / Lewat Batas Hari", callback_data="adm_purge_menu")],
+        [InlineKeyboardButton(text="😴 Hapus Akun Offline (tidak login >X hari)", callback_data="adm_offline_menu")],
         [InlineKeyboardButton(text="👥 Cek User Online", callback_data="adm_online"), InlineKeyboardButton(text="🔓 Unlock Akun Kena Limit", callback_data="adm_unlock_all")],
         [InlineKeyboardButton(text="🔄 Reset Limit Buat Akun (Semua)", callback_data="adm_reset_all_limits"), InlineKeyboardButton(text="🧨 Hapus Semua Akun User", callback_data="adm_del_all_ask")],
         [InlineKeyboardButton(text="🎨 Pengaturan, Durasi, Kuota & Speed", callback_data="adm_settings"), InlineKeyboardButton(text="📌 Kelola Wajib Join", callback_data="adm_fjoin")],

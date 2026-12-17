@@ -200,6 +200,142 @@ async def fsm_adm_purge_custom(message: Message, state: FSMContext):
         await message.answer(f"🗑 <b>Berhasil menghapus {cnt} akun</b> melebihi batas <code>{html.escape(dur_inp)}</code>:\n<code>{html.escape(', '.join(names[:20]))}</code>")
     await _render_admin_home(message)
 
+# === HAPUS AKUN OFFLINE (tidak login > X hari) ===
+
+
+def _offline_cutoff(days: int) -> datetime.datetime:
+    return now_wib() - datetime.timedelta(days=days)
+
+
+async def _offline_candidates(days: int) -> list[tuple]:
+    """Akun yang sekarang tidak online dan terakhir terlihat > `days` hari.
+
+    ZiVPN dikecualikan: tidak ada pemetaan IP→username, jadi status online-nya
+    tak bisa dipastikan dan akun aktif bisa ikut terhapus.
+    """
+    online = set(get_ssh_active_sessions().keys())
+    xr = get_xray_active_ips(window_seconds=120)
+    if xr:
+        online |= set(xr.keys())
+    cutoff = _offline_cutoff(days)
+    out = []
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute(
+            "SELECT id, acc_type, username, COALESCE(last_seen,''), COALESCE(created_at,''), "
+            "COALESCE(server_id,1) FROM accounts WHERE acc_type != 'zivpn'"
+        ) as cur:
+            for acc_id, acc_type, uname, last_seen, created_at, sid in await cur.fetchall():
+                if uname in online:
+                    continue
+                ref = last_seen or created_at
+                if not ref:
+                    continue
+                try:
+                    ref_dt = datetime.datetime.strptime(str(ref).replace("WIB", "").strip(), "%Y-%m-%d %H:%M:%S")
+                except Exception:
+                    continue
+                if ref_dt < cutoff:
+                    out.append((acc_id, acc_type, uname, ref_dt, sid))
+    return out
+
+
+@router.callback_query(F.data == "adm_offline_menu")
+async def cb_adm_offline_menu(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    rows = [[InlineKeyboardButton(text=f"😴 Offline > {d} hari", callback_data=f"adm_offline_prev:{d}")] for d in (1, 3, 7)]
+    rows.append([InlineKeyboardButton(text="😴 Offline > 14 hari", callback_data=f"adm_offline_prev:14"),
+                 InlineKeyboardButton(text="😴 Offline > 30 hari", callback_data=f"adm_offline_prev:30")])
+    rows.append([InlineKeyboardButton(text="⬅️ Kembali ke Panel Admin", callback_data="admin_panel")])
+    await _safe_edit(
+        call,
+        "😴 <b>Hapus Akun Offline</b>\n\n"
+        "Menghapus akun yang <b>tidak sedang online</b> dan <b>terakhir terlihat</b> "
+        "(atau dibuat, bila belum pernah login) lebih lama dari batas yang dipilih.\n\n"
+        "• Status online dicek langsung saat eksekusi — akun yang sedang terhubung tak akan dihapus.\n"
+        "• Akun <b>ZiVPN</b> dikecualikan (status online tak bisa dipastikan).\n"
+        "• Tindakan permanen: pemakaian kuota & akun di server ikut hilang.\n\n"
+        "Pilih batas hari:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("adm_offline_prev:"))
+async def cb_adm_offline_prev(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    days = int(call.data.split(":", 1)[1])
+    cands = await _offline_candidates(days)
+    if not cands:
+        await call.answer(f"✅ Tidak ada akun offline > {days} hari.", show_alert=True)
+        return
+    names = ", ".join(u for _, _, u, _, _ in cands[:20])
+    if len(cands) > 20:
+        names += f", dan {len(cands) - 20} lainnya"
+    await _safe_edit(
+        call,
+        f"😴 <b>Pratinjau — Akun Offline &gt; {days} hari</b>\n\n"
+        f"• <b>Jumlah:</b> <code>{len(cands)} akun</code>\n"
+        f"• <b>Daftar:</b> <code>{html.escape(names)}</code>\n\n"
+        "Tekan <b>Hapus Sekarang</b> untuk menghapus permanen. Akun yang sedang online otomatis dilewati.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=f"🗑 Hapus {len(cands)} Akun Sekarang", callback_data=f"adm_offline_do:{days}")],
+            [InlineKeyboardButton(text="⬅️ Kembali", callback_data="adm_offline_menu")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("adm_offline_do:"))
+async def cb_adm_offline_do(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    days = int(call.data.split(":", 1)[1])
+    await call.answer("⏳ Menghapus akun offline...")
+    cands = await _offline_candidates(days)
+    if not cands:
+        await _safe_edit(call, f"✅ Tidak ada akun offline > {days} hari.",
+                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                             [InlineKeyboardButton(text="⬅️ Panel Admin", callback_data="admin_panel")]]))
+        return
+    deleted, failed, sids_xray = [], [], set()
+    for acc_id, acc_type, uname, _, sid in cands:
+        try:
+            if acc_type == "ssh":
+                await delete_ssh_on_server(sid, uname)
+            elif acc_type == "zivpn":
+                await remove_zivpn_on_server(sid, uname)
+            else:
+                sids_xray.add(sid)
+            async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+                await db.execute("DELETE FROM accounts WHERE id = ?", (acc_id,))
+                await db.commit()
+            deleted.append(uname)
+        except Exception as e:
+            failed.append(f"{uname} ({e})")
+    for sid in sids_xray:
+        try:
+            await sync_xray_by_server(sid)
+        except Exception as e:
+            print(f"[OFFLINE PURGE XRAY SYNC ERROR] {e}")
+    await generate_portable_backup_sh()
+    await add_log(call.from_user.id, "ADMIN_PURGE_OFFLINE", f"{len(deleted)} akun, batas {days} hari")
+    preview = ", ".join(deleted[:20]) + (f", dan {len(deleted) - 20} lainnya" if len(deleted) > 20 else "")
+    txt = (f"✅ <b>Hapus Akun Offline Selesai</b>\n\n"
+           f"• <b>Batas:</b> <code>&gt; {days} hari</code>\n"
+           f"• <b>Terhapus:</b> <code>{len(deleted)} akun</code>\n"
+           f"• <b>Gagal:</b> <code>{len(failed)}</code>")
+    if deleted:
+        txt += f"\n\n<b>Daftar:</b> <code>{html.escape(preview)}</code>"
+    if failed:
+        txt += f"\n\n<b>Gagal:</b> <code>{html.escape(', '.join(failed[:10]))}</code>"
+    await _safe_edit(call, txt, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⬅️ Menu Hapus Offline", callback_data="adm_offline_menu")],
+        [InlineKeyboardButton(text="👑 Panel Admin", callback_data="admin_panel")],
+    ]))
+
+
 # === KELOLA MULTI-SERVER VPS + SPEED LIMIT + KUOTA BW + CEK KOMPONEN ===
 def _format_inspect_report(srv: dict, ok: bool, info: dict) -> tuple[str, InlineKeyboardMarkup]:
     sid = srv["id"]
