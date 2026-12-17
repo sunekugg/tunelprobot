@@ -337,6 +337,10 @@ async def cb_picked_server(call: CallbackQuery, state: FSMContext):
     s_dom = srv["domain"]
     uid = call.from_user.id
     await state.update_data(server_id=sid, server_domain=s_dom, server_name=srv["name"], create_action=act)
+    # Simpan proto di sini untuk SEMUA jalur (admin & user). Jalur admin tidak
+    # pernah menyentuh key ini lagi -> fsm_xray_remark fallback ke vless.
+    if act.startswith("create_xray_"):
+        await state.update_data(proto=act.replace("create_xray_", ""))
     if await is_user_admin(uid):
         if act == "create_zivpn_0":
             await state.set_state(CreateZivpnFSM.duration)
