@@ -1054,6 +1054,39 @@ async def cb_adm_acc_exp(call: CallbackQuery, state: FSMContext):
     await _safe_edit(call, "⏳ Pilih durasi masa aktif baru:", reply_markup=duration_picker_kb(f"set_accexp_{acc_id}", f"adm_acc_detail:{acc_id}"))
     await call.answer()
 
+async def _extend_account(acc_id: int, txt: str) -> tuple[bool, str]:
+    """Perpanjang masa aktif akun: tambah dari expired lama bila masih aktif."""
+    txt = (txt or "").strip().lower()
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute("SELECT expired_at FROM accounts WHERE id = ?", (acc_id,)) as cur:
+            row = await cur.fetchone()
+        if not row:
+            return False, "Akun tidak ditemukan."
+        cur_exp = str(row[0] or "")
+        if txt in ("0", "unlimited", "tanpa expired"):
+            new_exp = "Unlimited"
+        else:
+            td = parse_duration(txt)
+            if not td:
+                return False, "Format durasi salah. Contoh: 7d, 30d, 12h."
+            base = now_wib()
+            try:
+                cur_dt = datetime.datetime.strptime(cur_exp.replace("WIB", "").strip(), "%Y-%m-%d %H:%M:%S")
+                if cur_dt > base:
+                    base = cur_dt
+            except Exception:
+                pass
+            new_exp = (base + td).strftime("%Y-%m-%d %H:%M:%S")
+        await db.execute(
+            "UPDATE accounts SET expired_at = ?, notified_h1 = 0, is_locked = 0, locked_until = '' WHERE id = ?",
+            (new_exp, acc_id),
+        )
+        await db.commit()
+    await generate_portable_backup_sh()
+    await add_log(0, "ADMIN_EXTEND", f"Akun #{acc_id} -> {new_exp}")
+    return True, f"✅ Akun #{acc_id} diperpanjang. Expired: {new_exp}"
+
+
 @router.callback_query(F.data.startswith("set_accexp_"))
 async def cb_set_accexp(call: CallbackQuery, state: FSMContext):
     left, val = (call.data or "").split(":", 1)
@@ -1066,8 +1099,11 @@ async def cb_set_accexp(call: CallbackQuery, state: FSMContext):
         return
     # Pill: 0 = Unlimited; lainnya "Nd" → terjemahkan ke teks yang dipahami parse_duration.
     dur_str = "unlimited" if val == "0" else val
-    fake = types.SimpleNamespace(text=dur_str, from_user=call.from_user)
-    await fsm_adm_acc_edit_val(fake, state)
+    ok, msg = await _extend_account(acc_id, dur_str)
+    await call.answer(msg, show_alert=True)
+    if ok:
+        call.data = f"adm_acc_detail:{acc_id}"
+        await cb_adm_acc_detail(call)
 
 @router.message(AdminAccountEditFSM.value)
 async def fsm_adm_acc_edit_val(message: Message, state: FSMContext):
@@ -1077,6 +1113,16 @@ async def fsm_adm_acc_edit_val(message: Message, state: FSMContext):
     await state.clear()
     acc_id, action = data["acc_id"], data["action"]
     txt = (message.text or "").strip()
+
+    if action == "duration":
+        ok, msg = await _extend_account(acc_id, txt)
+        if not ok:
+            await message.answer(f"❌ {msg}")
+            await _render_admin_home(message)
+            return
+        await message.answer(msg)
+        await _render_admin_home(message)
+        return
 
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         if action == "limit_ip" and txt.isdigit():
@@ -1090,17 +1136,6 @@ async def fsm_adm_acc_edit_val(message: Message, state: FSMContext):
         elif action == "speed_mbps":
             s_val = int(txt) if txt.isdigit() else 0
             await db.execute("UPDATE accounts SET speed_mbps = ? WHERE id = ?", (max(0, s_val), acc_id))
-        elif action == "duration":
-            if txt.lower() in ("0", "unlimited", "tanpa expired"):
-                new_exp = "Unlimited"
-            else:
-                td = parse_duration(txt)
-                if not td:
-                    await message.answer("❌ Format durasi salah.")
-                    await _render_admin_home(message)
-                    return
-                new_exp = (now_wib() + td).strftime("%Y-%m-%d %H:%M:%S")
-            await db.execute("UPDATE accounts SET expired_at = ?, notified_h1 = 0 WHERE id = ?", (new_exp, acc_id))
         await db.commit()
 
     await generate_portable_backup_sh()
