@@ -70,7 +70,7 @@ async def send_activity_alert(bot: Bot, kind: str, uname: str, sid: int,
         srv = await get_server_by_id(sid)
         domain = (srv or {}).get("domain") or _get_server_hostname()
         try:
-            isp = await get_server_isp() or "-"
+            isp = await get_server_isp((srv or {}).get("ip")) or "-"
         except Exception:
             isp = "-"
         width = max([len(lbl) for lbl, _ in fields] + [5])

@@ -109,23 +109,32 @@ def _split_pre_block(text: str, limit: int = 3000) -> list[str]:
     return out or [""]
 
 
-async def send_expired_report(bot: Bot, by_type: dict[str, list[tuple[str, str]]],
-                              chat_id: int | None = None) -> None:
-    """Kirim rekap akun yang baru kedaluwarsa (satu pesan per tipe akun).
+async def _server_head(sid: int | None) -> str:
+    """Header DOMAIN/ISP milik server pemilik akun (bukan selalu VPS utama)."""
+    srv = await get_server_by_id(sid) if sid else None
+    domain = ((srv or {}).get("domain") or await _domain_name() or "-").strip()
+    try:
+        isp = re.sub(r"^AS\d+\s+", "", (await get_server_isp((srv or {}).get("ip")) or "").strip()) or "-"
+    except Exception:
+        isp = "-"
+    return f"<pre>DOMAIN : {html.escape(domain)}\nISP    : {html.escape(isp)}</pre>"
 
-    `chat_id` diisi untuk notifikasi per user; kosong = pakai target admin/grup
-    (`alert_target`).
+
+async def send_expired_report(bot: Bot, by_type: dict, chat_id: int | None = None) -> None:
+    """Kirim rekap akun yang baru kedaluwarsa per tipe akun.
+
+    Key `by_type`: atype (str, server utama) atau (atype, server_id).
+    `chat_id` diisi untuk notifikasi per user; kosong = pakai target admin/grup.
     """
     if not by_type:
         return
     from .login_notifier import send_alert
-    domain = await _domain_name()
-    try:
-        isp = re.sub(r"^AS\d+\s+", "", (await get_server_isp() or "").strip()) or "-"
-    except Exception:
-        isp = "-"
-    head = f"<pre>DOMAIN : {html.escape(domain)}\nISP    : {html.escape(isp)}</pre>"
-    for atype, rows in by_type.items():
+    for key, rows in by_type.items():
+        if isinstance(key, tuple):
+            atype, sid = key
+        else:
+            atype, sid = key, None
+        head = await _server_head(sid)
         rows = sorted(rows)
         width = max((len(u) for u, _ in rows), default=0)
         body = "\n".join(f"{html.escape(u).ljust(width)} | {html.escape(d)}" for u, d in rows)
@@ -196,9 +205,9 @@ async def _multi_login_report(acc_type: str, uname: str, sid: int,
             for ip in _info.get("ips", ()):  # tanpa timestamp: pakai daftar IP
                 rows.append((time.time(), ip))
     rows.sort()
-    # ISP = provider VPS (bukan ISP IP klien).
+    # ISP = provider VPS pemilik akun (bukan ISP IP klien).
     try:
-        isp = re.sub(r"^AS\d+\s+", "", (await get_server_isp() or "").strip())
+        isp = re.sub(r"^AS\d+\s+", "", (await get_server_isp((srv or {}).get("ip")) or "").strip())
     except Exception:
         isp = ""
     head = f"<pre>DOMAIN : {html.escape(domain)}\nISP    : {html.escape(isp or '-')}</pre>"
@@ -592,7 +601,7 @@ async def scheduler_loop(bot: Bot):
             expired_ids: list[int] = []
             affected_xray_srvs: set[int] = set()
             backup_needed = False
-            expired_report: dict[str, list[tuple[str, str]]] = {}
+            expired_report: dict[tuple[str, int], list[tuple[str, str]]] = {}
 
             # 2. Periksa Akun Expired, Buka Kunci Otomatis & Cek Kuota GB
             for acc in all_accounts:
@@ -636,17 +645,17 @@ async def scheduler_loop(bot: Bot):
                                 await remove_zivpn_on_server(sid, secret)
                             else:
                                 affected_xray_srvs.add(sid)
-                            expired_report.setdefault(atype, []).append((uname, exp_dt.strftime("%Y-%m-%d")))
+                            expired_report.setdefault((atype, sid), []).append((uname, exp_dt.strftime("%Y-%m-%d")))
                             try:
                                 if (await get_setting("notif_expired_user")) == "1":
                                     await send_expired_report(
-                                        bot, {atype: [(uname, exp_dt.strftime("%Y-%m-%d"))]}, chat_id=uid
+                                        bot, {(atype, sid): [(uname, exp_dt.strftime("%Y-%m-%d"))]}, chat_id=uid
                                     )
                             except Exception:
                                 pass
                             continue
                         expired_ids.append(aid)
-                        expired_report.setdefault(atype, []).append((uname, exp_dt.strftime("%Y-%m-%d")))
+                        expired_report.setdefault((atype, sid), []).append((uname, exp_dt.strftime("%Y-%m-%d")))
                         if atype == "ssh":
                             await delete_ssh_on_server(sid, uname)
                         elif atype == "zivpn":
@@ -658,7 +667,7 @@ async def scheduler_loop(bot: Bot):
                             # Notif ke user format sama dengan laporan admin/grup.
                             if (await get_setting("notif_expired_user")) == "1":
                                 await send_expired_report(
-                                    bot, {atype: [(uname, exp_dt.strftime("%Y-%m-%d"))]}, chat_id=uid
+                                    bot, {(atype, sid): [(uname, exp_dt.strftime("%Y-%m-%d"))]}, chat_id=uid
                                 )
                         except Exception:
                             pass
