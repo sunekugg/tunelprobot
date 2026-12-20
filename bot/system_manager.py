@@ -100,6 +100,7 @@ async def get_ip_isp(ip: str) -> str:
 
 ISP_OVERRIDE = os.environ.get("ISP_OVERRIDE", "").strip()
 _SERVER_ISP_CACHE: dict = {"isp": "", "ip": "", "ts": 0.0}
+_SERVER_ISP_CACHE_BY_IP: dict[str, tuple[str, float]] = {}
 
 PUBLIC_IP_URLS = (
     "https://api.ipify.org",
@@ -152,19 +153,31 @@ async def _lookup_isp(ip: str) -> str:
     return ""
 
 
-async def get_server_isp() -> str:
-    """ISP/provider VPS (cache 24 jam). Tidak pernah memakai IP klien."""
-    if ISP_OVERRIDE:
-        return ISP_OVERRIDE
+async def get_server_isp(ip: str | None = None) -> str:
+    """ISP/provider VPS (cache 24 jam). ip=None -> IP bot ini; ip diisi -> ISP VPS node tsb."""
+    key = (ip or "").strip()
+    if key in ("127.0.0.1", "localhost", "::1"):
+        key = ""
+    if not key:
+        if ISP_OVERRIDE:
+            return ISP_OVERRIDE
+        now = time.time()
+        if _SERVER_ISP_CACHE["isp"] and now - _SERVER_ISP_CACHE["ts"] < 24 * 3600:
+            return _SERVER_ISP_CACHE["isp"]
+        ip = await get_public_ip()
+        isp = await _lookup_isp(ip)
+        if isp:
+            _SERVER_ISP_CACHE.update({"isp": isp, "ip": ip, "ts": now})
+            return isp
+        return _SERVER_ISP_CACHE["isp"] or ""
     now = time.time()
-    if _SERVER_ISP_CACHE["isp"] and now - _SERVER_ISP_CACHE["ts"] < 24 * 3600:
-        return _SERVER_ISP_CACHE["isp"]
-    ip = await get_public_ip()
-    isp = await _lookup_isp(ip)
+    hit = _SERVER_ISP_CACHE_BY_IP.get(key)
+    if hit and now - hit[1] < 24 * 3600:
+        return hit[0]
+    isp = await _lookup_isp(key)
     if isp:
-        _SERVER_ISP_CACHE.update({"isp": isp, "ip": ip, "ts": now})
-        return isp
-    return _SERVER_ISP_CACHE["isp"] or ""
+        _SERVER_ISP_CACHE_BY_IP[key] = (isp, now)
+    return isp or ""
 
 
 def get_short_isp(isp: str) -> str:
@@ -1549,9 +1562,9 @@ async def send_account_topic_notification(
             "vmess": "VMESS (WS/gRPC/Upgrade)"
         }
         proto_str = proto_map.get(acc_type.lower(), acc_type.upper())
-        # ISP = provider VPS (IP publik server, cache 24 jam)
+        # ISP = provider VPS node tujuan (cache 24 jam per IP)
         try:
-            isp_name = await get_server_isp()
+            isp_name = await get_server_isp((srv or {}).get("ip"))
         except Exception:
             isp_name = ""
         # Buang prefix nomor AS (mis. "AS140443 PT Herza ...") di notifikasi.
