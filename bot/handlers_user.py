@@ -39,7 +39,7 @@ from .system_manager import (
     get_isp_info, parse_duration, format_expired_display, system_user_exists,
     create_ssh_on_server, delete_ssh_on_server, sync_xray_by_server, get_server_stats,
     format_bytes_human, generate_portable_backup_sh, send_account_topic_notification,
-    add_zivpn_on_server, remove_zivpn_on_server
+    add_zivpn_on_server, remove_zivpn_on_server, get_server_slowdns_pub
 )
 from .states import CreateXrayFSM, CreateSSHFSM, CreateZivpnFSM, BugInjectFSM
 
@@ -638,7 +638,8 @@ async def cb_confirm_ssh(call: CallbackQuery, state: FSMContext):
 
     await record_account_creation(uid, "ssh", uname, bot=call.bot)
     await generate_portable_backup_sh()
-    text, kb = format_ssh_output(s_dom, uname, pwd_val, lim_ip, exp_disp, show_pass=True)
+    text, kb = format_ssh_output(s_dom, uname, pwd_val, lim_ip, exp_disp, show_pass=True,
+                                 pub_key=await get_server_slowdns_pub(srv_row))
     await add_log(uid, "CREATE_SSH", f"Username: {uname} (Srv #{sid}, Buat: {created_str}, Exp: {exp_str})")
     asyncio.create_task(send_account_topic_notification(call.bot, uid, call.from_user.full_name, "ssh", uname, sid, exp_str, dur_label=dur_str))
     await _safe_edit(call, text, reply_markup=kb)
@@ -693,7 +694,8 @@ async def cb_view_acc(call: CallbackQuery):
         text, kb = format_zivpn_output(secret, s_dom, city, isp, exp_disp_z)
         await _safe_edit(call, text, reply_markup=kb)
     else:
-        text, kb = format_ssh_output(s_dom, uname, secret, eff_lim, exp_disp, show_pass=(uid == owner_id or adm))
+        text, kb = format_ssh_output(s_dom, uname, secret, eff_lim, exp_disp, show_pass=(uid == owner_id or adm),
+                                     pub_key=await get_server_slowdns_pub(srv))
         await _safe_edit(call, text, reply_markup=kb)
 
 @router.callback_query(F.data == "delete_menu")

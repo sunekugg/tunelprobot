@@ -232,13 +232,13 @@ def format_hc_block(domain: str, user: str, pub_key: str, record_type: str = "")
     return "\n".join(lines)
 
 
-def format_ssh_output(domain: str, user: str, pwd: str, limit_ip: int, expired_display: str, show_pass: bool = True) -> tuple[str, InlineKeyboardMarkup]:
+def format_ssh_output(domain: str, user: str, pwd: str, limit_ip: int, expired_display: str, show_pass: bool = True, pub_key: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
     d_esc, u_esc, e_esc = map(html.escape, (domain, user, expired_display))
     real_pwd = pwd if show_pass else "********"
     p_esc = html.escape(real_pwd)
     lim_str = "Unlimited" if int(limit_ip) == 0 else str(limit_ip)
     ns_host = domain if domain.startswith("ns-") else f"ns-{domain}"
-    pub_key = _slowdns_pubkey()
+    pub_key = (pub_key or "").strip() or _slowdns_pubkey()
 
     line_tls = f"{domain}:443@{user}:{real_pwd}"
     line_ntls = f"{domain}:80@{user}:{real_pwd}"

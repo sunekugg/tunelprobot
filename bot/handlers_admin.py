@@ -42,7 +42,8 @@ from .system_manager import (
     sync_xray_by_server, update_ssh_banner, sync_banner_all_servers,
     format_bytes_human, set_server_speed_limit, sync_ssh_bw_rules_on_server,
     get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_sessions, get_xray_online_ips, get_zivpn_online_ips, get_server_stats, check_service_status,
-    generate_portable_backup_sh, restore_from_sh_content, send_account_topic_notification
+    generate_portable_backup_sh, restore_from_sh_content, send_account_topic_notification,
+    get_server_slowdns_pub, install_slowdns_on_server
 )
 from .states import (
     AdminCustomAccountFSM, AdminUserEditFSM, AdminByIdFSM, AdminAccountEditFSM,
@@ -1438,7 +1439,8 @@ async def fsm_adm_clim(message: Message, state: FSMContext):
             text, kb = format_trojan_output(uname, city, isp, s_dom, secret, lim_val, exp_disp)
             await message.answer(text, reply_markup=kb)
     else:
-        text, kb = format_ssh_output(s_dom, uname, secret, lim_val, exp_disp, show_pass=True)
+        text, kb = format_ssh_output(s_dom, uname, secret, lim_val, exp_disp, show_pass=True,
+                                     pub_key=await get_server_slowdns_pub(srv))
         await message.answer(text, reply_markup=kb)
 
 @router.callback_query(F.data == "adm_users")
@@ -3994,6 +3996,7 @@ async def _render_slowdns_panel(call: CallbackQuery):
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📦 Pasang / Perbaiki Stack UDP", callback_data="sd_act:install")],
+        [InlineKeyboardButton(text="🖥 SlowDNS di VPS Tambahan", callback_data="sd_act:nodes")],
         [InlineKeyboardButton(text="🔑 Generate Public Key Baru", callback_data="sd_act:regen")],
         [InlineKeyboardButton(text="🌐 Regenerate Unit NS (Domain Baru)", callback_data="sd_act:regen_ns")],
         [InlineKeyboardButton(text="🔁 Restart SlowDNS", callback_data="sd_act:restart_slowdns")],
@@ -4012,6 +4015,36 @@ async def cb_adm_slowdns_udp(call: CallbackQuery):
     await _render_slowdns_panel(call)
     await call.answer()
 
+async def _render_slowdns_nodes(call: CallbackQuery):
+    servers = await get_servers_with_usage(only_active=False)
+    lines = [
+        "<b>SlowDNS di VPS Tambahan</b>",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "<i>Install/aktifkan SlowDNS di node supaya profil akun memakai NS + public key node itu sendiri.</i>",
+        "",
+    ]
+    btns = []
+    for s in servers:
+        if int(s.get("is_local", 0) or 0) == 1:
+            continue
+        dom = (s.get("domain") or "").strip().lower()
+        ns = dom if dom.startswith("ns-") else f"ns-{dom}"
+        pub = (s.get("sd_pub") or "").strip()
+        stato = "🟢 pubkey node tersimpan" if pub else "🔴 belum diinstall / pubkey belum diambil"
+        lines.append(
+            f"• <b>#{s['id']} {html.escape(s['name'])}</b> ({'🟢' if s['is_active'] else '🔴OFF'})\n"
+            f"  NS: <code>{html.escape(ns)}</code>\n"
+            f"  PUB: <code>{html.escape(pub or '-')}</code>\n"
+            f"  {stato}"
+        )
+        btns.append([InlineKeyboardButton(
+            text=f"📦 Install / Aktifkan SlowDNS #{s['id']}", callback_data=f"sd_act:inst_node:{s['id']}"
+        )])
+    if not btns:
+        lines.append("<i>Belum ada VPS tambahan. Tambah server dulu di Kelola Server.</i>")
+    btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="sd_act:back")])
+    await _safe_edit(call, "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
+
 @router.callback_query(F.data.startswith("sd_act:"))
 async def cb_sd_act(call: CallbackQuery):
     if not await _guard_admin(call):
@@ -4020,6 +4053,29 @@ async def cb_sd_act(call: CallbackQuery):
     if act == "copy_pub":
         pub = await asyncio.to_thread(get_slowdns_pubkey)
         await call.answer(f"PUBLIC KEY: {pub}" if pub != "-" else "Public key belum ada.", show_alert=True)
+        return
+    if act == "nodes":
+        await _render_slowdns_nodes(call)
+        await call.answer()
+        return
+    if act == "back":
+        await _render_slowdns_panel(call)
+        await call.answer()
+        return
+    if act.startswith("inst_node:"):
+        sid = int(act.split(":", 1)[1])
+        srv = await get_server_by_id(sid)
+        dom = ((srv or {}).get("domain") or "").strip().lower()
+        ns = dom if dom.startswith("ns-") else f"ns-{dom}"
+        await call.answer("⏳ Menginstal SlowDNS di node...", show_alert=False)
+        ok, res = await install_slowdns_on_server(sid)
+        await call.bot.send_message(
+            call.message.chat.id,
+            (f"✅ <b>SlowDNS node #{sid} aktif</b>\n<pre>{html.escape(res)}</pre>\n"
+             f"<i>Pastikan record NS <code>{html.escape(ns)}</code> mengarah ke IP node ini.</i>")
+            if ok else f"❌ <b>Gagal SlowDNS node #{sid}</b>\n<pre>{html.escape(res)}</pre>"
+        )
+        await _render_slowdns_nodes(call)
         return
     await call.answer("⏳ Memproses...")
     if act == "install":

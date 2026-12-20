@@ -521,6 +521,131 @@ async def install_remote_node_stack(server_id: int) -> tuple[bool, str]:
         await sync_banner_to_server(srv)
     return ok, msg
 
+
+# === SlowDNS di VPS tambahan (node) ===
+# Satu sumber kebenaran: script instalasi yang sama untuk semua node, mirror
+# konfigurasi VPS utama (slowdns-server multi-record, bind :53 -> dropbear :90).
+def _sd_pub_ok(v: str) -> bool:
+    return bool(re.fullmatch(r"[0-9a-fA-F]{64}", (v or "").strip()))
+
+
+def _sd_node_ns(domain: str) -> str:
+    d = (domain or "").strip().lower().rstrip(".")
+    return d if d.startswith("ns-") else f"ns-{d}"
+
+
+def _slowdns_node_install_script(domain: str) -> str:
+    ns = _sd_node_ns(domain)
+    unit = (
+        "[Unit]\n"
+        "Description=SlowDNS Multi-Record (DNS :53 langsung -> Dropbear :90)\n"
+        "After=network.target\n\n"
+        "[Service]\nType=simple\n"
+        "ExecStart=/usr/local/bin/slowdns-server -udp __IP__:53 "
+        "-privkey-file /etc/slowdns/server.key -mtu 1232 -record-type auto "
+        f"{ns} 127.0.0.1:{SLOWDNS_UPSTREAM_PORT}\n"
+        "Restart=on-failure\nRestartSec=3\n\n"
+        "[Install]\nWantedBy=multi-user.target\n"
+    )
+    unit_b64 = base64.b64encode(unit.encode()).decode("ascii")
+    return (
+        "set -e\n"
+        "mkdir -p /etc/slowdns\n"
+        "A=amd64; if [ \"$(uname -m)\" = \"aarch64\" ]; then A=arm64; fi\n"
+        "BIN=/usr/local/bin/slowdns-server\n"
+        "__MD5V__\n"
+        "if [ ! -f $BIN ] || [ \"$(md5sum $BIN | cut -d' ' -f1)\" != \"$MD5\" ]; then\n"
+        "  wget -qO $BIN.new \"https://raw.githubusercontent.com/sunekugg/tunelv2/main/bin/slowdns-server-linux-$A\" || true\n"
+        "  if [ \"$(md5sum $BIN.new 2>/dev/null | cut -d' ' -f1)\" = \"$MD5\" ]; then mv -f $BIN.new $BIN; else rm -f $BIN.new; echo \"ERR=unduh binary slowdns-server gagal\"; exit 3; fi\n"
+        "fi\n"
+        "chmod +x $BIN\n"
+        "[ -s /etc/slowdns/server.pub ] || $BIN -gen-key -privkey-file /etc/slowdns/server.key -pubkey-file /etc/slowdns/server.pub\n"
+        "chmod 600 /etc/slowdns/server.key 2>/dev/null || true\n"
+        "IP=$(ip -4 addr show $(ip route get 1.1.1.1 2>/dev/null | awk '{print $5; exit}') 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -1)\n"
+        "[ -n \"$IP\" ] || IP=$(hostname -I | awk '{print $1}')\n"
+        "echo __UNITB64__ | base64 -d | sed \"s/__IP__/$IP/\" > /etc/systemd/system/slowdns.service\n"
+        "if ss -ulnp 2>/dev/null | awk '$5 ~ /:53$/ && $5 !~ /^127\\.0\\.0\\.53/{print $5}' | grep -q .; then\n"
+        "  systemctl stop systemd-resolved 2>/dev/null || true\n"
+        "  systemctl disable systemd-resolved 2>/dev/null || true\n"
+        "  printf 'nameserver 1.1.1.1\\nnameserver 8.8.8.8\\n' > /etc/resolv.conf\n"
+        "fi\n"
+        "iptables -C INPUT -p udp --dport 53 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport 53 -j ACCEPT\n"
+        "IFACE=$(ip route get 8.8.8.8 2>/dev/null | awk '{print $5; exit}')\n"
+        "[ -n \"$IFACE\" ] && { iptables -t nat -C PREROUTING -i \"$IFACE\" -p udp --dport 53 -j ACCEPT 2>/dev/null || iptables -t nat -I PREROUTING 1 -i \"$IFACE\" -p udp --dport 53 -j ACCEPT; } || true\n"
+        "systemctl daemon-reload\n"
+        "systemctl enable slowdns >/dev/null 2>&1 || true\n"
+        "systemctl restart slowdns\n"
+        "sleep 1\n"
+        "echo \"SLOWDNS=$(systemctl is-active slowdns)\"\n"
+        "echo \"DROPBEAR90=$(ss -lnt 2>/dev/null | grep -c ':90 ')\"\n"
+        "echo \"IP=$IP\"\n"
+        f"echo \"NS={ns}\"\n"
+        "echo \"PUB=$(cat /etc/slowdns/server.pub 2>/dev/null)\"\n"
+    ).replace("__MD5V__", f"MD5={_SLOWDNS_MULTI_MD5}").replace("__UNITB64__", unit_b64)
+
+
+async def _save_server_sd_pub(server_id: int, pub: str) -> None:
+    try:
+        async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+            await db.execute("UPDATE servers SET sd_pub = ? WHERE id = ?", (pub, int(server_id)))
+            await db.commit()
+    except Exception:
+        pass
+
+
+async def get_server_slowdns_pub(srv: dict | None) -> str:
+    """Pubkey SlowDNS milik server tujuan (lokal baca file, node via DB/SSH)."""
+    if not srv:
+        return get_slowdns_pubkey()
+    if int(srv.get("is_local", 0) or 0) == 1 or str(srv.get("ip", "")) in ("127.0.0.1", "::1"):
+        return get_slowdns_pubkey()
+    pub = (srv.get("sd_pub") or "").strip()
+    if _sd_pub_ok(pub):
+        return pub
+    ok, raw = await asyncio.to_thread(
+        _run_remote_ssh_detail_sync, srv, "cat /etc/slowdns/server.pub 2>/dev/null", 20
+    )
+    if ok:
+        for ln in raw.splitlines():
+            cand = ln.strip()
+            if _sd_pub_ok(cand):
+                await _save_server_sd_pub(int(srv["id"]), cand)
+                return cand
+    return "-"
+
+
+async def install_slowdns_on_server(server_id: int) -> tuple[bool, str]:
+    """Install/aktifkan SlowDNS di VPS node (idempotent), simpan pubkey ke DB."""
+    srv = await get_server_by_id(server_id)
+    if not srv:
+        return False, "Server tidak ditemukan."
+    if int(srv.get("is_local", 0) or 0) == 1:
+        return False, "Server Utama sudah memakai SlowDNS lokal."
+    dom = (srv.get("domain") or "").strip()
+    if not dom:
+        return False, "Domain server kosong — isi dulu di Ganti Domain."
+    ok, raw = await asyncio.to_thread(
+        _run_remote_ssh_detail_sync, srv, _slowdns_node_install_script(dom), 240
+    )
+    vals: dict[str, str] = {}
+    for ln in raw.splitlines():
+        m = re.match(r"^([A-Z0-9_]+)=(.*)$", ln.strip())
+        if m:
+            vals[m.group(1)] = m.group(2).strip()
+    pub = vals.get("PUB", "")
+    if ok and _sd_pub_ok(pub):
+        await _save_server_sd_pub(server_id, pub)
+        return True, (
+            f"SlowDNS aktif di #{server_id} ({srv['name']})\n"
+            f"• NS: {vals.get('NS', _sd_node_ns(dom))}\n"
+            f"• IP bind: {vals.get('IP', '-')}:53\n"
+            f"• slowdns: {vals.get('SLOWDNS', '-')} | dropbear:90 proc={vals.get('DROPBEAR90', '?')}\n"
+            f"• PUB: {pub}"
+        )
+    err = next((ln for ln in reversed(raw.splitlines()) if ln.strip()), "tanpa output")
+    return False, f"Gagal install SlowDNS di #{server_id}: {err[:300]}"
+
+
 async def create_ssh_on_server(server_id: int, username: str, password: str) -> bool:
     srv = await get_server_by_id(server_id)
     if not srv or srv.get("is_local", 1) == 1:

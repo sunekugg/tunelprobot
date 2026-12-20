@@ -143,6 +143,7 @@ async def init_db():
             "ALTER TABLE servers ADD COLUMN quota_gb REAL DEFAULT 0",
             "ALTER TABLE servers ADD COLUMN used_bytes INTEGER DEFAULT 0",
             "ALTER TABLE servers ADD COLUMN speed_mbps INTEGER DEFAULT 0",
+            "ALTER TABLE servers ADD COLUMN sd_pub TEXT DEFAULT ''",
         ]:
             try:
                 await db.execute(alter_sql)
@@ -225,7 +226,8 @@ async def init_db():
 async def get_servers_with_usage(only_active: bool = True) -> list[dict]:
     query = (
         "SELECT id, name, domain, ip, ssh_port, ssh_user, ssh_pass, max_users, is_local, is_active, "
-        "COALESCE(quota_gb, 0) AS quota_gb, COALESCE(used_bytes, 0) AS used_bytes, COALESCE(speed_mbps, 0) AS speed_mbps "
+        "COALESCE(quota_gb, 0) AS quota_gb, COALESCE(used_bytes, 0) AS used_bytes, COALESCE(speed_mbps, 0) AS speed_mbps, "
+        "COALESCE(sd_pub, '') AS sd_pub "
         "FROM servers"
     )
     if only_active:
