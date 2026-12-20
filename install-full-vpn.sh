@@ -56,6 +56,7 @@ SNAP_FILES=(
     "_usr_local_bin_vpn-bw-manager.py|/usr/local/bin/vpn-bw-manager.py"
     "_usr_local_bin_tunnel|/usr/local/bin/tunnel"
     "_root_node-agent-setup.sh|/root/node-agent-setup.sh"
+    "_root_node-agent-setup.sh|/usr/local/bin/node-agent-setup.sh"
 )
 
 log "=== [1/9] Persiapan sistem ==="
@@ -164,7 +165,7 @@ for pair in "${SNAP_FILES[@]}"; do
     log "SKIP (tidak ada di snapshot): $dst"
   fi
 done
-chmod +x /usr/local/bin/ws-ssh.py /usr/local/bin/vpn-bw-manager.py /usr/local/bin/tunnel 2>/dev/null || true
+chmod +x /usr/local/bin/ws-ssh.py /usr/local/bin/vpn-bw-manager.py /usr/local/bin/tunnel /usr/local/bin/node-agent-setup.sh /root/node-agent-setup.sh 2>/dev/null || true
 # Buang default site apt-nginx. Kalau dibiarkan, `listen 80 default_server` menangkap
 # request port 80 -> serve halaman html (200) bukan websocket -> SSH port 80 tak konek.
 rm -f /etc/nginx/sites-enabled/default

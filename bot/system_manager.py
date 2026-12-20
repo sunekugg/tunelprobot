@@ -480,9 +480,13 @@ async def install_remote_node_stack(server_id: int) -> tuple[bool, str]:
     srv = await get_server_by_id(server_id)
     if not srv:
         return False, "Server tidak ditemukan."
-    if not os.path.exists("/usr/local/bin/node-agent-setup.sh"):
-        return False, "Template /usr/local/bin/node-agent-setup.sh tidak ditemukan."
-    with open("/usr/local/bin/node-agent-setup.sh", "rb") as f:
+    tpl_path = next(
+        (p for p in ("/usr/local/bin/node-agent-setup.sh", "/root/node-agent-setup.sh") if os.path.exists(p)),
+        None,
+    )
+    if not tpl_path:
+        return False, "Template node-agent-setup.sh tidak ditemukan (dicari di /usr/local/bin dan /root)."
+    with open(tpl_path, "rb") as f:
         b64_script = base64.b64encode(f.read()).decode("ascii")
     dom_q = shlex.quote(srv.get("domain", "localhost"))
     remote_cmd = (
