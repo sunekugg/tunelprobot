@@ -1422,14 +1422,14 @@ async def fsm_adm_clim(message: Message, state: FSMContext):
 
     await generate_portable_backup_sh()
     if ctype == "zivpn":
-        city, isp = await get_isp_info()
+        city, isp = await get_isp_info((srv or {}).get("ip"))
         exp_disp_z = (datetime.datetime.strptime(exp_str, "%Y-%m-%d %H:%M:%S").strftime("%d %B %Y %H:%M")
                       if exp_str != "Unlimited" else "Unlimited")
         text, kb = format_zivpn_output(secret, s_dom, city, isp, exp_disp_z)
         await message.answer(text, reply_markup=kb)
     elif ctype in ("trojan", "vless", "vmess"):
         await sync_xray_by_server(sid)
-        city, isp = await get_isp_info()
+        city, isp = await get_isp_info((srv or {}).get("ip"))
         if ctype == "vless":
             await send_multi_part_output(message, build_vless_messages(uname, city, isp, s_dom, secret, lim_val, exp_disp))
         elif ctype == "vmess":

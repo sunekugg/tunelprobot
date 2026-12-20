@@ -26,7 +26,7 @@ import aiosqlite
 from .config import DB_PATH, XRAY_CONFIG, XRAY_ACCESS_LOG, AUTO_BACKUP_SH, DOMAIN, ADMIN_ID, now_wib
 from .db import get_server_by_id, get_servers_with_usage, get_setting, get_user_tg_username
 
-_ISP_CACHE = {"city": "Jakarta", "isp": "Cloud ISP", "ts": 0}
+_ISP_CACHE: dict[str, tuple[str, str, float]] = {}  # key (ip / "") -> (city, isp, ts)
 SSH_KEY_PRIV = "/root/.ssh/id_ed25519_vpn"
 SSH_KEY_PUB = "/root/.ssh/id_ed25519_vpn.pub"
 
@@ -48,21 +48,29 @@ def format_bytes_human(num_bytes: int | float) -> str:
         return f"{b / (1024**2):.2f} MB"
     return f"{b / (1024**3):.2f} GB"
 
-async def get_isp_info() -> tuple[str, str]:
+async def get_isp_info(ip: str | None = None) -> tuple[str, str]:
+    """Kota & ISP untuk IP server tertentu. ip=None -> IP bot ini sendiri."""
+    key = (ip or "").strip()
+    if key in ("127.0.0.1", "localhost", "::1"):
+        key = ""
     now = time.time()
-    if now - _ISP_CACHE["ts"] < 3600 and _ISP_CACHE["ts"] > 0:
-        return _ISP_CACHE["city"], _ISP_CACHE["isp"]
+    hit = _ISP_CACHE.get(key)
+    if hit and now - hit[2] < 3600:
+        return hit[0], hit[1]
+    city, isp = "Jakarta", "Cloud ISP"
     try:
+        url = f"http://ip-api.com/json/{key}?fields=status,city,isp" if key else "http://ip-api.com/json/"
         async with aiohttp.ClientSession() as session:
-            async with session.get("http://ip-api.com/json/", timeout=5) as resp:
+            async with session.get(url, timeout=5) as resp:
                 if resp.status == 200:
                     data = await resp.json()
-                    _ISP_CACHE["city"] = data.get("city") or "Jakarta"
-                    _ISP_CACHE["isp"] = data.get("isp") or "Cloud Provider"
-                    _ISP_CACHE["ts"] = now
+                    if not key or data.get("status") == "success":
+                        city = data.get("city") or "Jakarta"
+                        isp = data.get("isp") or "Cloud Provider"
+                        _ISP_CACHE[key] = (city, isp, now)
     except Exception:
         pass
-    return _ISP_CACHE["city"], _ISP_CACHE["isp"]
+    return city, isp
 
 _IP_ISP_CACHE: dict[str, tuple[str, float]] = {}
 

@@ -305,7 +305,7 @@ async def _zivpn_finalize(bot, chat_target, edit_call, uid: int, full_name: str,
 
     await record_account_creation(uid, "zivpn", passwd, bot=bot)
     await generate_portable_backup_sh()
-    city, isp = await get_isp_info()
+    city, isp = await get_isp_info((srv or {}).get("ip"))
     await add_log(uid, "CREATE_ZIVPN", f"Pass: {passwd} (Srv #{sid}, Exp: {exp_str})")
     asyncio.create_task(send_account_topic_notification(
         bot, uid, full_name, "zivpn", passwd, sid, exp_str, dur_label=dur_label
@@ -526,7 +526,7 @@ async def fsm_xray_remark(message: Message, state: FSMContext):
     await record_account_creation(uid, proto, remark, bot=message.bot)
     await sync_xray_by_server(sid)
     await generate_portable_backup_sh()
-    city, isp = await get_isp_info()
+    city, isp = await get_isp_info((srv_row or {}).get("ip"))
     await add_log(uid, f"CREATE_{proto.upper()}", f"Remarks: {remark} (Srv #{sid}, Buat: {created_str}, Exp: {exp_str})")
     asyncio.create_task(send_account_topic_notification(message.bot, uid, message.from_user.full_name, proto, remark, sid, exp_str, dur_label=dur_str))
 
@@ -669,18 +669,19 @@ async def cb_view_acc(call: CallbackQuery):
     exp_disp = format_expired_display(exp_at)
     await call.answer()
 
+    srv_ip = (srv or {}).get("ip")
     if acc_type == "vless":
-        city, isp = await get_isp_info()
+        city, isp = await get_isp_info(srv_ip)
         await send_multi_part_output(call.message, build_vless_messages(uname, city, isp, s_dom, secret, eff_lim, exp_disp), replace_first=True)
     elif acc_type == "vmess":
-        city, isp = await get_isp_info()
+        city, isp = await get_isp_info(srv_ip)
         await send_multi_part_output(call.message, build_vmess_messages(uname, city, isp, s_dom, secret, eff_lim, exp_disp), replace_first=True)
     elif acc_type == "trojan":
-        city, isp = await get_isp_info()
+        city, isp = await get_isp_info(srv_ip)
         text, kb = format_trojan_output(uname, city, isp, s_dom, secret, eff_lim, exp_disp)
         await _safe_edit(call, text, reply_markup=kb)
     elif acc_type == "zivpn":
-        city, isp = await get_isp_info()
+        city, isp = await get_isp_info(srv_ip)
         exp_disp_z = format_expired_display(exp_at)
         if exp_disp_z != "Unlimited":
             import datetime as _dt
