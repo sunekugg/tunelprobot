@@ -563,7 +563,9 @@ def _slowdns_node_install_script(domain: str) -> str:
         "chmod 600 /etc/slowdns/server.key 2>/dev/null || true\n"
         "IP=$(ip -4 addr show $(ip route get 1.1.1.1 2>/dev/null | awk '{print $5; exit}') 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -1)\n"
         "[ -n \"$IP\" ] || IP=$(hostname -I | awk '{print $1}')\n"
-        "echo __UNITB64__ | base64 -d | sed \"s/__IP__/$IP/\" > /etc/systemd/system/slowdns.service\n"
+        "LISTEN=$IP\n"
+        "case \"$IP\" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) LISTEN=0.0.0.0;; esac\n"
+        "echo __UNITB64__ | base64 -d | sed \"s/__IP__/$LISTEN/\" > /etc/systemd/system/slowdns.service\n"
         "if ss -ulnp 2>/dev/null | awk '$5 ~ /:53$/ && $5 !~ /^127\\.0\\.0\\.53/{print $5}' | grep -q .; then\n"
         "  systemctl stop systemd-resolved 2>/dev/null || true\n"
         "  systemctl disable systemd-resolved 2>/dev/null || true\n"
@@ -579,6 +581,7 @@ def _slowdns_node_install_script(domain: str) -> str:
         "echo \"SLOWDNS=$(systemctl is-active slowdns)\"\n"
         "echo \"DROPBEAR90=$(ss -lnt 2>/dev/null | grep -c ':90 ')\"\n"
         "echo \"IP=$IP\"\n"
+        "echo \"LISTEN=$LISTEN\"\n"
         f"echo \"NS={ns}\"\n"
         "echo \"PUB=$(cat /etc/slowdns/server.pub 2>/dev/null)\"\n"
     ).replace("__MD5V__", f"MD5={_SLOWDNS_MULTI_MD5}").replace("__UNITB64__", unit_b64)
@@ -638,7 +641,7 @@ async def install_slowdns_on_server(server_id: int) -> tuple[bool, str]:
         return True, (
             f"SlowDNS aktif di #{server_id} ({srv['name']})\n"
             f"• NS: {vals.get('NS', _sd_node_ns(dom))}\n"
-            f"• IP bind: {vals.get('IP', '-')}:53\n"
+            f"• IP bind: {vals.get('IP', '-')} (listen {vals.get('LISTEN', '-')}:53)\n"
             f"• slowdns: {vals.get('SLOWDNS', '-')} | dropbear:90 proc={vals.get('DROPBEAR90', '?')}\n"
             f"• PUB: {pub}"
         )
