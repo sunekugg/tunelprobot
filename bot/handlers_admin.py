@@ -43,7 +43,8 @@ from .system_manager import (
     format_bytes_human, set_server_speed_limit, sync_ssh_bw_rules_on_server,
     get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_sessions, get_xray_online_ips, get_zivpn_online_ips, get_server_stats, check_service_status,
     generate_portable_backup_sh, restore_from_sh_content, send_account_topic_notification,
-    get_server_slowdns_pub, install_slowdns_on_server, get_node_udp_status
+    get_server_slowdns_pub, install_slowdns_on_server, get_node_udp_status,
+    install_udp_stack_on_server
 )
 from .states import (
     AdminCustomAccountFSM, AdminUserEditFSM, AdminByIdFSM, AdminAccountEditFSM,
@@ -4074,6 +4075,9 @@ async def _render_slowdns_nodes(call: CallbackQuery):
         btns.append([InlineKeyboardButton(
             text=f"📦 Install / Aktifkan SlowDNS #{s['id']}", callback_data=f"sd_act:inst_node:{s['id']}"
         )])
+        btns.append([InlineKeyboardButton(
+            text=f"📡 Install UDP-Custom & UDPGW #{s['id']}", callback_data=f"sd_act:inst_udp:{s['id']}"
+        )])
     if not btns:
         lines.append("<i>Belum ada VPS tambahan. Tambah server dulu di Kelola Server.</i>")
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="sd_act:back")])
@@ -4108,6 +4112,17 @@ async def cb_sd_act(call: CallbackQuery):
             (f"✅ <b>SlowDNS node #{sid} aktif</b>\n<pre>{html.escape(res)}</pre>\n"
              f"<i>Pastikan record NS <code>{html.escape(ns)}</code> mengarah ke IP node ini.</i>")
             if ok else f"❌ <b>Gagal SlowDNS node #{sid}</b>\n<pre>{html.escape(res)}</pre>"
+        )
+        await _render_slowdns_nodes(call)
+        return
+    if act.startswith("inst_udp:"):
+        sid = int(act.split(":", 1)[1])
+        await call.answer("⏳ Menginstal UDP-Custom & UDPGW di node...", show_alert=False)
+        ok, res = await install_udp_stack_on_server(sid)
+        await call.bot.send_message(
+            call.message.chat.id,
+            (f"✅ <b>UDP stack node #{sid} aktif</b>\n<pre>{html.escape(res)}</pre>")
+            if ok else f"❌ <b>Gagal UDP stack node #{sid}</b>\n<pre>{html.escape(res)}</pre>"
         )
         await _render_slowdns_nodes(call)
         return

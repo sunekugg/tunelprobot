@@ -635,6 +635,100 @@ async def get_node_udp_status(srv: dict) -> dict:
     return out
 
 
+def _udp_node_install_script() -> str:
+    """Script idempotent UDP-Custom (:36712) + UDPGW (:7300) untuk VPS node.
+
+    Hanya dua layanan ini; SlowDNS sudah punya installer sendiri. Catch-all
+    REDIRECT 1:65535 -> udp-custom WAJIB di bawah ACCEPT 53/7300.
+    """
+    conf_b64 = base64.b64encode(_UDP_CUSTOM_CONF.encode()).decode("ascii")
+    uc_unit_b64 = base64.b64encode(_UDP_CUSTOM_UNIT.encode()).decode("ascii")
+    gw_unit_b64 = base64.b64encode(_UDPGW_UNIT.encode()).decode("ascii")
+    ipt = (
+        "#!/bin/bash\n"
+        'IFACE=$(ip route get 8.8.8.8 2>/dev/null | awk \'{print $5; exit}\')\n'
+        '[ -z "$IFACE" ] && IFACE="eth0"\n'
+        'for P in 53 7300; do\n'
+        '  iptables -t nat -C PREROUTING -i "$IFACE" -p udp --dport $P -j ACCEPT 2>/dev/null || '
+        'iptables -t nat -I PREROUTING 1 -i "$IFACE" -p udp --dport $P -j ACCEPT\n'
+        'done\n'
+        'iptables -t nat -C PREROUTING -i "$IFACE" -p udp --dport 1:65535 -j REDIRECT --to-ports 36712 2>/dev/null || '
+        'iptables -t nat -A PREROUTING -i "$IFACE" -p udp --dport 1:65535 -j REDIRECT --to-ports 36712\n'
+        'for P in 53 36712 7300; do\n'
+        '  iptables -C INPUT -p udp --dport $P -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport $P -j ACCEPT\n'
+        'done\n'
+        'mkdir -p /etc/iptables\n'
+        'iptables-save > /etc/iptables/rules.v4 2>/dev/null || true\n'
+    )
+    ipt_b64 = base64.b64encode(ipt.encode()).decode("ascii")
+    ipt_unit = (
+        "[Unit]\nDescription=Restore iptables NAT rules\nAfter=network.target\n\n"
+        "[Service]\nType=oneshot\nRemainAfterExit=yes\n"
+        "ExecStart=/etc/iptables/apply-udp.sh\n\n"
+        "[Install]\nWantedBy=multi-user.target\n"
+    )
+    ipt_unit_b64 = base64.b64encode(ipt_unit.encode()).decode("ascii")
+    return (
+        "set -e\n"
+        "mkdir -p /etc/udp /etc/iptables\n"
+        "A=amd64; if [ \"$(uname -m)\" = \"aarch64\" ]; then A=arm64; fi\n"
+        "is_elf(){ [ -s \"$1\" ] && head -c4 \"$1\" | grep -q ELF; }\n"
+        "get(){ wget -qO /tmp/$2 \"$1\" 2>/dev/null || true; is_elf /tmp/$2 && install -m755 /tmp/$2 /usr/local/bin/$2; }\n"
+        "is_elf /usr/local/bin/udpgw || {\n"
+        "  get \"https://raw.githubusercontent.com/sunekugg/tunelv2/main/bin/udpgw-linux-$A\" udpgw\n"
+        "  is_elf /usr/local/bin/udpgw || get \"https://raw.githubusercontent.com/Midas-XYZ/tunnel/main/udpgw\" udpgw\n"
+        "}\n"
+        "is_elf /usr/local/bin/udp-custom || {\n"
+        "  if [ \"$A\" = \"arm64\" ]; then\n"
+        "    get \"https://raw.githubusercontent.com/fisabiliyusri/Mantap/main/udp-custom/udp-custom-linux-arm\" udp-custom\n"
+        "  else\n"
+        "    get \"https://raw.githubusercontent.com/http-custom/udp-custom/main/bin/udp-custom-linux-amd64\" udp-custom\n"
+        "    is_elf /usr/local/bin/udp-custom || get \"https://ghfast.top/https://raw.githubusercontent.com/http-custom/udp-custom/main/bin/udp-custom-linux-amd64\" udp-custom\n"
+        "  fi\n"
+        "}\n"
+        "is_elf /usr/local/bin/udpgw || { echo \"ERR=unduh udpgw gagal\"; exit 4; }\n"
+        "is_elf /usr/local/bin/udp-custom || { echo \"ERR=unduh udp-custom gagal\"; exit 5; }\n"
+        f"echo {conf_b64} | base64 -d > /etc/udp/config.json\n"
+        f"echo {uc_unit_b64} | base64 -d > /etc/systemd/system/udp-custom.service\n"
+        f"echo {gw_unit_b64} | base64 -d > /etc/systemd/system/udpgw.service\n"
+        f"echo {ipt_unit_b64} | base64 -d > /etc/systemd/system/iptables-restore.service\n"
+        f"echo {ipt_b64} | base64 -d > /etc/iptables/apply-udp.sh\n"
+        "chmod +x /etc/iptables/apply-udp.sh\n"
+        "systemctl daemon-reload\n"
+        "systemctl enable udp-custom udpgw iptables-restore >/dev/null 2>&1 || true\n"
+        "/etc/iptables/apply-udp.sh\n"
+        "systemctl restart udp-custom udpgw\n"
+        "sleep 1\n"
+        "A=$(systemctl is-active udp-custom 2>/dev/null || true); echo \"UDPC=${A:-inactive}\"\n"
+        "A=$(systemctl is-active udpgw 2>/dev/null || true); echo \"UDPGW=${A:-inactive}\"\n"
+    )
+
+
+async def install_udp_stack_on_server(server_id: int) -> tuple[bool, str]:
+    """Pasang/aktifkan UDP-Custom + UDPGW di VPS node (idempotent)."""
+    srv = await get_server_by_id(server_id)
+    if not srv:
+        return False, "Server tidak ditemukan."
+    if int(srv.get("is_local", 0) or 0) == 1:
+        return False, "Server Utama sudah punya stack UDP lokal."
+    ok, raw = await asyncio.to_thread(
+        _run_remote_ssh_detail_sync, srv, _udp_node_install_script(), 300
+    )
+    vals: dict[str, str] = {}
+    for ln in raw.splitlines():
+        m = re.match(r"^([A-Z0-9_]+)=(.*)$", ln.strip())
+        if m:
+            vals[m.group(1)] = m.group(2).strip()
+    if ok and vals.get("UDPC") == "active" and vals.get("UDPGW") == "active":
+        return True, (
+            f"UDP stack aktif di #{server_id} ({srv['name']})\n"
+            f"• udp-custom: {vals.get('UDPC')} (UDP 1-65535 -> 36712)\n"
+            f"• udpgw: {vals.get('UDPGW')} (UDP 7300)"
+        )
+    err = next((ln for ln in reversed(raw.splitlines()) if ln.strip()), "tanpa output")
+    return False, f"Gagal install UDP di #{server_id}: {err[:300]}"
+
+
 async def install_slowdns_on_server(server_id: int) -> tuple[bool, str]:
     """Install/aktifkan SlowDNS di VPS node (idempotent), simpan pubkey ke DB."""
     srv = await get_server_by_id(server_id)
