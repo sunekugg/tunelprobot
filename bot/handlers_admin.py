@@ -3992,7 +3992,7 @@ async def _render_slowdns_panel(call: CallbackQuery):
         node_lines.append(
             f"• <b>#{s['id']} {html.escape(s['name'])}</b> {'🟢' if s['is_active'] else '🔴OFF'}\n"
             f"  NS: <code>{html.escape(nns)}</code>\n"
-            f"  PUB: <code>{(npub[:10] + '…') if npub else 'belum diinstall'}</code>"
+            f"  PUB: <code>{html.escape(npub or 'belum diinstall')}</code>"
         )
     text = (
         "<b>MANAJEMEN SlowDNS &amp; UDP-Custom</b>\n"
