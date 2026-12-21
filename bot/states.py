@@ -74,6 +74,7 @@ class AdminServerFSM(StatesGroup):
     edit_speed_mbps = State()
     edit_quota_gb = State()
     edit_domain = State()
+    edit_name = State()
 
 class AdminPurgeOverlimitFSM(StatesGroup):
     custom_duration = State()

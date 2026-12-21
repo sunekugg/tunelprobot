@@ -425,6 +425,7 @@ async def cb_adm_servers(call: CallbackQuery):
             InlineKeyboardButton(text=f"🔄 On/Off #{s['id']}", callback_data=f"adm_srv_tog:{s['id']}"),
         ])
         btns.append([
+            InlineKeyboardButton(text=f"🏷 Ubah Nama #{s['id']}", callback_data=f"adm_srv_name:{s['id']}"),
             InlineKeyboardButton(text=f"🌐 Ganti Domain #{s['id']}", callback_data=f"adm_srv_domain:{s['id']}"),
         ])
         if not s["is_local"]:
@@ -732,6 +733,51 @@ async def cb_adm_srv_tog(call: CallbackQuery):
         await db.execute("UPDATE servers SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?", (sid,))
         await db.commit()
     await cb_adm_servers(call)
+
+@router.callback_query(F.data.startswith("adm_srv_name:"))
+async def cb_adm_srv_name(call: CallbackQuery, state: FSMContext):
+    if not await _guard_admin(call):
+        return
+    sid = int(call.data.split(":")[1])
+    srv = await get_server_by_id(sid)
+    if not srv:
+        await call.answer("Server tidak ditemukan.", show_alert=True)
+        return
+    await state.set_state(AdminServerFSM.edit_name)
+    await state.update_data(edit_server_id=sid)
+    await _safe_edit(
+        call,
+        f"🏷 <b>Ubah Nama Server #{sid}</b>\n\n"
+        f"Nama saat ini: <b>{html.escape(srv['name'])}</b>\n\n"
+        f"Ketik nama baru (contoh: <code>SG-Atlantica</code>):",
+        reply_markup=cancel_kb("admin_panel")
+    )
+    await call.answer()
+
+@router.message(AdminServerFSM.edit_name)
+async def fsm_srv_edit_name(message: Message, state: FSMContext):
+    if not await _guard_admin(message):
+        return
+    new_name = " ".join((message.text or "").split())
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    if not new_name:
+        await message.answer("❌ <b>Nama tidak boleh kosong.</b> Coba lagi.", reply_markup=cancel_kb("admin_panel"))
+        return
+    if len(new_name) > 40:
+        await message.answer("❌ <b>Nama maksimal 40 karakter.</b> Coba lagi.", reply_markup=cancel_kb("admin_panel"))
+        return
+    data = await state.get_data()
+    await state.clear()
+    sid = int(data["edit_server_id"])
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        await db.execute("UPDATE servers SET name = ? WHERE id = ?", (new_name, sid))
+        await db.commit()
+    await generate_portable_backup_sh()
+    await message.answer(f"✅ <b>Nama Server #{sid} diubah menjadi:</b> <b>{html.escape(new_name)}</b>")
+    await _render_admin_home(message)
 
 @router.callback_query(F.data.startswith("adm_srv_domain:"))
 async def cb_adm_srv_domain(call: CallbackQuery, state: FSMContext):
