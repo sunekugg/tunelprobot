@@ -744,10 +744,14 @@ async def install_udp_stack_on_server(server_id: int) -> tuple[bool, str]:
 
 async def _node_port53_holder(srv: dict) -> str:
     """Nama proses lain yang memegang UDP :53 publik (bukan slowdns-server kita)."""
-    script = ("ss -ulnp 2>/dev/null | awk '$5 ~ /:53$/ && $5 !~ /^127\\./' | "
-              "grep -v slowdns-server | sed -n 's/.*users:((\"\\([^\"]*\\).*/\\1/p' | head -1")
+    script = ("ss -ulnp 2>/dev/null | grep ':53 ' | grep -v '127\\.' | grep -o 'pid=[0-9]*' "
+              "| cut -d= -f2 | while read P; do ps -o comm= -p $P 2>/dev/null; done "
+              "| grep -v '^slowdns-server$' | head -1")
     ok, raw = await asyncio.to_thread(_run_remote_ssh_detail_sync, srv, script, 15)
-    return raw.strip().splitlines()[-1].strip() if ok and raw.strip() else ""
+    if not ok or not raw.strip():
+        return ""
+    line = raw.strip().splitlines()[-1].strip()
+    return "" if line in ("OK", "slowdns-server") else line
 
 
 async def install_slowdns_on_server(server_id: int) -> tuple[bool, str]:
