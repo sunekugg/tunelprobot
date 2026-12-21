@@ -562,6 +562,12 @@ def _slowdns_node_install_script(domain: str) -> str:
         "[Install]\nWantedBy=multi-user.target\n"
     )
     unit_b64 = base64.b64encode(unit.encode()).decode("ascii")
+    db90 = (
+        "[Unit]\nDescription=Dropbear SSH :90 (upstream SlowDNS)\nAfter=network.target\n\n"
+        "[Service]\nExecStart=/usr/sbin/dropbear -EF -p 90 -b /etc/issue.net -W 65536\n"
+        "Restart=always\nRestartSec=2\n\n[Install]\nWantedBy=multi-user.target\n"
+    )
+    db90_b64 = base64.b64encode(db90.encode()).decode("ascii")
     return (
         "set -e\n"
         "mkdir -p /etc/slowdns\n"
@@ -589,6 +595,13 @@ def _slowdns_node_install_script(domain: str) -> str:
         "iptables -C INPUT -p udp --dport 53 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport 53 -j ACCEPT\n"
         "IFACE=$(ip route get 8.8.8.8 2>/dev/null | awk '{print $5; exit}')\n"
         "[ -n \"$IFACE\" ] && { iptables -t nat -C PREROUTING -i \"$IFACE\" -p udp --dport 53 -j ACCEPT 2>/dev/null || iptables -t nat -I PREROUTING 1 -i \"$IFACE\" -p udp --dport 53 -j ACCEPT; } || true\n"
+        "if ! ss -lnt 2>/dev/null | grep -q ':90 ' && [ -x /usr/sbin/dropbear ]; then\n"
+        f"  echo {db90_b64} | base64 -d > /etc/systemd/system/dropbear90.service\n"
+        "  systemctl daemon-reload\n"
+        "  systemctl enable --now dropbear90 >/dev/null 2>&1 || true\n"
+        "  systemctl restart dropbear90\n"
+        "  sleep 1\n"
+        "fi\n"
         "systemctl daemon-reload\n"
         "systemctl enable slowdns >/dev/null 2>&1 || true\n"
         "systemctl restart slowdns\n"
