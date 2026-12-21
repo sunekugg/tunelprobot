@@ -617,6 +617,24 @@ async def get_server_slowdns_pub(srv: dict | None) -> str:
     return "-"
 
 
+async def get_node_udp_status(srv: dict) -> dict:
+    """Status SlowDNS/UDP-Custom/UDPGW live di satu node (satu kali SSH)."""
+    script = (
+        "A=$(systemctl is-active slowdns 2>/dev/null || true); echo SD=${A:-inactive}; "
+        "A=$(systemctl is-active udp-custom 2>/dev/null || true); echo UDPC=${A:-inactive}; "
+        "A=$(systemctl is-active udpgw 2>/dev/null || true); echo UDPGW=${A:-inactive}; "
+        "echo PROC=$(pgrep -c -f /usr/local/bin/slowdns-server 2>/dev/null || echo 0); "
+        "echo PUB=$(cat /etc/slowdns/server.pub 2>/dev/null)"
+    )
+    ok, raw = await asyncio.to_thread(_run_remote_ssh_detail_sync, srv, script, 15)
+    out = {"ok": ok}
+    for ln in raw.splitlines():
+        m = re.match(r"^(SD|UDPC|UDPGW|PROC|PUB)=(.*)$", ln.strip())
+        if m:
+            out[m.group(1)] = m.group(2).strip()
+    return out
+
+
 async def install_slowdns_on_server(server_id: int) -> tuple[bool, str]:
     """Install/aktifkan SlowDNS di VPS node (idempotent), simpan pubkey ke DB."""
     srv = await get_server_by_id(server_id)

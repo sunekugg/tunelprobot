@@ -43,7 +43,7 @@ from .system_manager import (
     format_bytes_human, set_server_speed_limit, sync_ssh_bw_rules_on_server,
     get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_sessions, get_xray_online_ips, get_zivpn_online_ips, get_server_stats, check_service_status,
     generate_portable_backup_sh, restore_from_sh_content, send_account_topic_notification,
-    get_server_slowdns_pub, install_slowdns_on_server
+    get_server_slowdns_pub, install_slowdns_on_server, get_node_udp_status
 )
 from .states import (
     AdminCustomAccountFSM, AdminUserEditFSM, AdminByIdFSM, AdminAccountEditFSM,
@@ -3982,18 +3982,36 @@ async def _render_slowdns_panel(call: CallbackQuery):
     n_sd = await asyncio.to_thread(_pid_count, "vaydns-server")
     n_ug = await asyncio.to_thread(_pid_count, "udpgw")
     servers = await get_servers_with_usage(only_active=False)
+    nodes = [s for s in servers if int(s.get("is_local", 0) or 0) != 1]
+    stats = await asyncio.gather(*[get_node_udp_status(s) for s in nodes], return_exceptions=True) if nodes else []
+
+    def _st_icon(v: str) -> str:
+        return "🟢 active" if v == "active" else f"🔴 {v or 'inactive'}"
+
     node_lines = []
-    for s in servers:
-        if int(s.get("is_local", 0) or 0) == 1:
-            continue
+    for s, st in zip(nodes, stats):
         dom = (s.get("domain") or "").strip().lower()
         nns = dom if dom.startswith("ns-") else f"ns-{dom}"
         npub = (s.get("sd_pub") or "").strip()
-        node_lines.append(
-            f"• <b>#{s['id']} {html.escape(s['name'])}</b> {'🟢' if s['is_active'] else '🔴OFF'}\n"
-            f"  NS: <code>{html.escape(nns)}</code>\n"
-            f"  PUB: <code>{html.escape(npub or 'belum diinstall')}</code>"
-        )
+        st = st if isinstance(st, dict) else {}
+        if st.get("ok"):
+            npub = st.get("PUB") or npub
+            node_lines.append(
+                f"• <b>#{s['id']} {html.escape(s['name'])}</b> {'🟢' if s['is_active'] else '🔴OFF'}\n"
+                f"  SlowDNS: {_st_icon(st.get('SD', ''))} ({st.get('PROC', '0')} proc)\n"
+                f"  UDP-Custom: {_st_icon(st.get('UDPC', ''))}\n"
+                f"  UDPGW: {_st_icon(st.get('UDPGW', ''))}\n"
+                f"  NS: <code>{html.escape(nns)}</code>\n"
+                f"  PUB: <code>{html.escape(npub or '-')}</code>"
+            )
+        else:
+            node_lines.append(
+                f"• <b>#{s['id']} {html.escape(s['name'])}</b> {'🟢' if s['is_active'] else '🔴OFF'}\n"
+                f"  IP: <code>{html.escape(str(s.get('ip', '-')))}:{s.get('ssh_port', 22)}</code>\n"
+                f"  NS: <code>{html.escape(nns)}</code>\n"
+                f"  PUB: <code>{html.escape(npub or 'belum diinstall')}</code>\n"
+                f"  ⚠️ SSH gagal / node tidak merespons"
+            )
     text = (
         "<b>MANAJEMEN SlowDNS &amp; UDP-Custom</b>\n"
         "━━━━━━━━━━━━━━━━━━━━━━\n"
