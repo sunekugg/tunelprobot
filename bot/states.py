@@ -58,6 +58,9 @@ class AdminBroadcastFSM(StatesGroup):
 class AdminRestoreFSM(StatesGroup):
     waiting_file = State()
 
+class AdminSlowDnsKeyFSM(StatesGroup):
+    key = State()
+
 class AdminServerFSM(StatesGroup):
     name = State()
     domain = State()

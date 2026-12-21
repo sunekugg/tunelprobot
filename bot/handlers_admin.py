@@ -44,12 +44,12 @@ from .system_manager import (
     get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_sessions, get_xray_online_ips, get_zivpn_online_ips, get_server_stats, check_service_status,
     generate_portable_backup_sh, restore_from_sh_content, send_account_topic_notification,
     get_server_slowdns_pub, install_slowdns_on_server, get_node_udp_status,
-    install_udp_stack_on_server
+    install_udp_stack_on_server, import_slowdns_key, import_slowdns_key_on_server
 )
 from .states import (
     AdminCustomAccountFSM, AdminUserEditFSM, AdminByIdFSM, AdminAccountEditFSM,
     AdminForceJoinFSM, AdminSettingFSM, AdminBroadcastFSM, AdminRestoreFSM,
-    AdminServerFSM, AdminPurgeOverlimitFSM, AdminAddFSM
+    AdminServerFSM, AdminPurgeOverlimitFSM, AdminAddFSM, AdminSlowDnsKeyFSM
 )
 
 router = Router()
@@ -4033,6 +4033,7 @@ async def _render_slowdns_panel(call: CallbackQuery):
         [InlineKeyboardButton(text="📦 Pasang / Perbaiki Stack UDP", callback_data="sd_act:install")],
         [InlineKeyboardButton(text="🖥 SlowDNS di VPS Tambahan", callback_data="sd_act:nodes")],
         [InlineKeyboardButton(text="🔑 Generate Public Key Baru", callback_data="sd_act:regen")],
+        [InlineKeyboardButton(text="🔐 Import Keypair Sendiri (Private Key)", callback_data="sd_act:import_key")],
         [InlineKeyboardButton(text="🌐 Regenerate Unit NS (Domain Baru)", callback_data="sd_act:regen_ns")],
         [InlineKeyboardButton(text="🔁 Restart SlowDNS", callback_data="sd_act:restart_slowdns")],
         [InlineKeyboardButton(text="🔁 Restart UDP-Custom", callback_data="sd_act:restart_udp-custom")],
@@ -4078,16 +4079,36 @@ async def _render_slowdns_nodes(call: CallbackQuery):
         btns.append([InlineKeyboardButton(
             text=f"📡 Install UDP-Custom & UDPGW #{s['id']}", callback_data=f"sd_act:inst_udp:{s['id']}"
         )])
+        btns.append([InlineKeyboardButton(
+            text=f"🔐 Import Keypair #{s['id']}", callback_data=f"sd_act:import_key_node:{s['id']}"
+        )])
     if not btns:
         lines.append("<i>Belum ada VPS tambahan. Tambah server dulu di Kelola Server.</i>")
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="sd_act:back")])
     await _safe_edit(call, "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
 
 @router.callback_query(F.data.startswith("sd_act:"))
-async def cb_sd_act(call: CallbackQuery):
+async def cb_sd_act(call: CallbackQuery, state: FSMContext):
     if not await _guard_admin(call):
         return
     act = call.data.split(":", 1)[1]
+    if act == "import_key" or act.startswith("import_key_node:"):
+        sid = 0
+        if act.startswith("import_key_node:"):
+            sid = int(act.split(":", 1)[1])
+        await state.set_state(AdminSlowDnsKeyFSM.key)
+        await state.update_data(sd_sid=sid)
+        target = f"node #{sid}" if sid else "VPS utama"
+        await _safe_edit(
+            call,
+            f"🔐 <b>Import Keypair SlowDNS — {target}</b>\n\n"
+            "Kirim <b>Private Key</b> SlowDNS (64 karakter hex / 32 byte).\n"
+            "Public key akan dihitung otomatis dari private key tersebut.\n\n"
+            "⚠️ Pesan berisi key akan dihapus otomatis setelah diproses.",
+            reply_markup=cancel_kb("sd_act:nodes" if sid else "adm_slowdns_udp"),
+        )
+        await call.answer()
+        return
     if act == "copy_pub":
         pub = await asyncio.to_thread(get_slowdns_pubkey)
         await call.answer(f"PUBLIC KEY: {pub}" if pub != "-" else "Public key belum ada.", show_alert=True)
@@ -4151,3 +4172,27 @@ async def cb_sd_act(call: CallbackQuery):
     else:
         await call.bot.send_message(call.message.chat.id, html.escape(await asyncio.to_thread(restart_udp_services, "all")))
     await _render_slowdns_panel(call)
+
+@router.message(AdminSlowDnsKeyFSM.key)
+async def fsm_sd_import_key(message: Message, state: FSMContext):
+    data = await state.get_data()
+    sid = int(data.get("sd_sid") or 0)
+    raw = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    await state.clear()
+    if raw.startswith("/"):
+        await message.answer("Import keypair dibatalkan.", reply_markup=cancel_kb("adm_slowdns_udp"))
+        return
+    if sid == 0:
+        ok, res = await asyncio.to_thread(import_slowdns_key, raw)
+    else:
+        ok, res = await import_slowdns_key_on_server(sid, raw)
+    target = f"node #{sid}" if sid else "VPS utama"
+    await message.answer(
+        (f"✅ <b>Keypair {target} diganti</b>\n<pre>{html.escape(res)}</pre>\n"
+         "<i>Profil klien otomatis memakai PUB baru ini.</i>")
+        if ok else f"❌ <b>Import key {target} gagal</b>\n<pre>{html.escape(res)}</pre>"
+    )

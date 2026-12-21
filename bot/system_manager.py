@@ -1065,6 +1065,106 @@ def get_slowdns_pubkey() -> str:
     except Exception:
         return "-"
 
+def _x25519_pub(priv_hex: str) -> str:
+    """Turunkan public key X25519 (32 byte, hex) dari private key hex 64 digit."""
+    raw = bytes.fromhex(priv_hex.strip())
+    if len(raw) != 32:
+        raise ValueError("private key harus 32 byte (64 hex)")
+    k = bytearray(raw)
+    k[0] &= 248
+    k[31] &= 127
+    k[31] |= 64
+    n = int.from_bytes(k, "little")
+    p = 2 ** 255 - 19
+    x1, x2, z2, x3, z3, swap = 9, 1, 0, 9, 1, 0
+    for t in range(254, -1, -1):
+        kt = (n >> t) & 1
+        swap ^= kt
+        if swap:
+            x2, x3 = x3, x2
+            z2, z3 = z3, z2
+        swap = kt
+        a = (x2 + z2) % p
+        aa = a * a % p
+        b = (x2 - z2) % p
+        bb = b * b % p
+        e = (aa - bb) % p
+        c = (x3 + z3) % p
+        d = (x3 - z3) % p
+        da = d * a % p
+        cb = c * b % p
+        x3 = (da + cb) % p
+        x3 = x3 * x3 % p
+        z3 = (da - cb) % p
+        z3 = x1 * z3 * z3 % p
+        x2 = aa * bb % p
+        z2 = e * (aa + 121665 * e) % p
+    if swap:
+        x2, x3 = x3, x2
+        z2, z3 = z3, z2
+    out = x2 * pow(z2, p - 2, p) % p
+    return out.to_bytes(32, "little").hex()
+
+
+def _sd_priv_ok(v: str) -> bool:
+    v = (v or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", v):
+        return False
+    try:
+        _x25519_pub(v)
+        return True
+    except Exception:
+        return False
+
+
+def import_slowdns_key(priv_hex: str) -> tuple[bool, str]:
+    """Pakai keypair SlowDNS sendiri (private key 64 hex) di VPS utama."""
+    priv = (priv_hex or "").strip().lower()
+    if not _sd_priv_ok(priv):
+        return False, "Private key harus 64 karakter hex (32 byte)."
+    pub = _x25519_pub(priv)
+    try:
+        _write(SLOWDNS_KEY, priv + "\n", 0o600)
+        _write(SLOWDNS_PUB, pub + "\n", 0o644)
+    except Exception as e:
+        return False, f"Gagal tulis key: {e}"
+    _sh("systemctl restart slowdns 2>&1")
+    return True, pub
+
+
+async def import_slowdns_key_on_server(server_id: int, priv_hex: str) -> tuple[bool, str]:
+    """Pakai keypair SlowDNS sendiri di VPS node; pubkey diturunkan & disimpan."""
+    srv = await get_server_by_id(server_id)
+    if not srv:
+        return False, "Server tidak ditemukan."
+    priv = (priv_hex or "").strip().lower()
+    if not _sd_priv_ok(priv):
+        return False, "Private key harus 64 karakter hex (32 byte)."
+    pub = _x25519_pub(priv)
+    key_b64 = base64.b64encode((priv + "\n").encode()).decode("ascii")
+    pub_b64 = base64.b64encode((pub + "\n").encode()).decode("ascii")
+    script = (
+        "set -e\n"
+        "mkdir -p /etc/slowdns\n"
+        f"echo {key_b64} | base64 -d > /etc/slowdns/server.key\n"
+        f"echo {pub_b64} | base64 -d > /etc/slowdns/server.pub\n"
+        "chmod 600 /etc/slowdns/server.key; chmod 644 /etc/slowdns/server.pub\n"
+        "systemctl restart slowdns\n"
+        "sleep 1\n"
+        "A=$(systemctl is-active slowdns 2>/dev/null || true); echo \"SLOWDNS=${A:-inactive}\"\n"
+    )
+    ok, raw = await asyncio.to_thread(_run_remote_ssh_detail_sync, srv, script, 60)
+    state = "inactive"
+    for ln in raw.splitlines():
+        m = re.match(r"^SLOWDNS=(.*)$", ln.strip())
+        if m:
+            state = m.group(1).strip()
+    if ok and state == "active":
+        await _save_server_sd_pub(server_id, pub)
+        return True, f"Keypair node #{server_id} diganti\n• slowdns: {state}\n• PUB: {pub}"
+    return False, f"Gagal import key di #{server_id}: {raw[-300:]}"
+
+
 def get_slowdns_ns() -> str:
     d = (DOMAIN or "").strip()
     if not d:
