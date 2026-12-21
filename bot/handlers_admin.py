@@ -719,6 +719,9 @@ async def cb_adm_srv_resetbw(call: CallbackQuery):
         return
     sid = int(call.data.split(":")[1])
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        # Pemakaian nyata ada di accounts.used_bytes (sumber SUM panel & kuota);
+        # servers.used_bytes cuma kolom sisa.
+        await db.execute("UPDATE accounts SET used_bytes = 0 WHERE COALESCE(server_id, 1) = ?", (sid,))
         await db.execute("UPDATE servers SET used_bytes = 0 WHERE id = ?", (sid,))
         await db.commit()
     await call.answer(f"✅ Total pemakaian Bandwidth Server #{sid} berhasil di-reset ke 0 B!", show_alert=True)

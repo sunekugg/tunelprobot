@@ -226,7 +226,11 @@ async def init_db():
 async def get_servers_with_usage(only_active: bool = True) -> list[dict]:
     query = (
         "SELECT id, name, domain, ip, ssh_port, ssh_user, ssh_pass, max_users, is_local, is_active, "
-        "COALESCE(quota_gb, 0) AS quota_gb, COALESCE(used_bytes, 0) AS used_bytes, COALESCE(speed_mbps, 0) AS speed_mbps, "
+        # Trafik nyata = jumlah used_bytes akun di server ini; servers.used_bytes
+        # hanya kolom sisa (tidak pernah diisi kolektor bandwidth).
+        "COALESCE(quota_gb, 0) AS quota_gb, "
+        "(SELECT COALESCE(SUM(a.used_bytes), 0) FROM accounts a WHERE COALESCE(a.server_id, 1) = servers.id) AS used_bytes, "
+        "COALESCE(speed_mbps, 0) AS speed_mbps, "
         "COALESCE(sd_pub, '') AS sd_pub "
         "FROM servers"
     )
