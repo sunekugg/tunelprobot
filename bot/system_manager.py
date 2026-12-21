@@ -534,6 +534,20 @@ def _sd_node_ns(domain: str) -> str:
     return d if d.startswith("ns-") else f"ns-{d}"
 
 
+def _sd_free_port53_script() -> str:
+    """Matikan stack SlowDNS lain yang memegang :53 (mis. sc-*-slowdns, dnstt)."""
+    return (
+        "for U in $(systemctl list-units --all --plain --no-legend 2>/dev/null | awk '{print $1}' "
+        "| grep -Ei 'slowdns|dnstt|vaydns' | grep -vx 'slowdns.service'); do\n"
+        "  systemctl disable --now \"$U\" >/dev/null 2>&1 || true\n"
+        "done\n"
+        "sleep 1\n"
+        "PIDS=$(ss -ulnp 2>/dev/null | awk '$5 ~ /:53$/ && $5 !~ /^127\\./' | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)\n"
+        "for P in $PIDS; do kill -9 \"$P\" 2>/dev/null || true; done\n"
+        "if [ -n \"$PIDS\" ]; then sleep 1; fi\n"
+    )
+
+
 def _slowdns_node_install_script(domain: str) -> str:
     ns = _sd_node_ns(domain)
     unit = (
@@ -566,6 +580,7 @@ def _slowdns_node_install_script(domain: str) -> str:
         "LISTEN=$IP\n"
         "case \"$IP\" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) LISTEN=0.0.0.0;; esac\n"
         "echo __UNITB64__ | base64 -d | sed \"s/__IP__/$LISTEN/\" > /etc/systemd/system/slowdns.service\n"
+        + _sd_free_port53_script() +
         "if [ \"$LISTEN\" = \"0.0.0.0\" ] || ss -ulnp 2>/dev/null | awk '$5 ~ /:53$/ && $5 !~ /^127\\.0\\.0\\.53/{print $5}' | grep -q .; then\n"
         "  systemctl stop systemd-resolved 2>/dev/null || true\n"
         "  systemctl disable systemd-resolved 2>/dev/null || true\n"
@@ -1149,6 +1164,7 @@ async def import_slowdns_key_on_server(server_id: int, priv_hex: str) -> tuple[b
         f"echo {key_b64} | base64 -d > /etc/slowdns/server.key\n"
         f"echo {pub_b64} | base64 -d > /etc/slowdns/server.pub\n"
         "chmod 600 /etc/slowdns/server.key; chmod 644 /etc/slowdns/server.pub\n"
+        + _sd_free_port53_script() +
         "systemctl restart slowdns\n"
         "sleep 1\n"
         "A=$(systemctl is-active slowdns 2>/dev/null || true); echo \"SLOWDNS=${A:-inactive}\"\n"
