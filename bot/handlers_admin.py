@@ -3979,7 +3979,7 @@ async def _render_slowdns_panel(call: CallbackQuery):
     s_sd = await asyncio.to_thread(_svc_icon, "slowdns")
     s_uc = await asyncio.to_thread(_svc_icon, "udp-custom")
     s_ug = await asyncio.to_thread(_svc_icon, "udpgw")
-    n_sd = await asyncio.to_thread(_pid_count, "vaydns-server")
+    n_sd = await asyncio.to_thread(_pid_count, "slowdns-server")
     n_ug = await asyncio.to_thread(_pid_count, "udpgw")
     servers = await get_servers_with_usage(only_active=False)
     nodes = [s for s in servers if int(s.get("is_local", 0) or 0) != 1]

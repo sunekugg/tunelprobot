@@ -623,7 +623,7 @@ async def get_node_udp_status(srv: dict) -> dict:
         "A=$(systemctl is-active slowdns 2>/dev/null || true); echo SD=${A:-inactive}; "
         "A=$(systemctl is-active udp-custom 2>/dev/null || true); echo UDPC=${A:-inactive}; "
         "A=$(systemctl is-active udpgw 2>/dev/null || true); echo UDPGW=${A:-inactive}; "
-        "echo PROC=$(pgrep -c -f /usr/local/bin/slowdns-server 2>/dev/null || echo 0); "
+        "echo PROC=$(pgrep -c -x slowdns-server 2>/dev/null || echo 0); "
         "echo PUB=$(cat /etc/slowdns/server.pub 2>/dev/null)"
     )
     ok, raw = await asyncio.to_thread(_run_remote_ssh_detail_sync, srv, script, 15)
