@@ -3981,6 +3981,19 @@ async def _render_slowdns_panel(call: CallbackQuery):
     s_ug = await asyncio.to_thread(_svc_icon, "udpgw")
     n_sd = await asyncio.to_thread(_pid_count, "vaydns-server")
     n_ug = await asyncio.to_thread(_pid_count, "udpgw")
+    servers = await get_servers_with_usage(only_active=False)
+    node_lines = []
+    for s in servers:
+        if int(s.get("is_local", 0) or 0) == 1:
+            continue
+        dom = (s.get("domain") or "").strip().lower()
+        nns = dom if dom.startswith("ns-") else f"ns-{dom}"
+        npub = (s.get("sd_pub") or "").strip()
+        node_lines.append(
+            f"• <b>#{s['id']} {html.escape(s['name'])}</b> {'🟢' if s['is_active'] else '🔴OFF'}\n"
+            f"  NS: <code>{html.escape(nns)}</code>\n"
+            f"  PUB: <code>{(npub[:10] + '…') if npub else 'belum diinstall'}</code>"
+        )
     text = (
         "<b>MANAJEMEN SlowDNS &amp; UDP-Custom</b>\n"
         "━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -3992,7 +4005,10 @@ async def _render_slowdns_panel(call: CallbackQuery):
         "• <b>UDP-Custom</b>      : <code>1-65535</code>\n"
         "• <b>UDPGW Port</b>      : <code>7300</code>\n"
         "━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"<b>PUBLIC KEY</b>:\n<code>{html.escape(pub)}</code>"
+        f"<b>PUBLIC KEY</b>:\n<code>{html.escape(pub)}</code>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"<b>VPS Tambahan ({len(node_lines)} node)</b>\n"
+        + ("\n".join(node_lines) if node_lines else "<i>- belum ada node -</i>")
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📦 Pasang / Perbaiki Stack UDP", callback_data="sd_act:install")],
