@@ -44,7 +44,7 @@ from .system_manager import (
     get_ssh_active_sessions, get_xray_active_ips, get_xray_conn_counts, get_xray_sessions, get_xray_online_ips, get_zivpn_online_ips, get_server_stats, check_service_status,
     generate_portable_backup_sh, restore_from_sh_content, send_account_topic_notification,
     get_server_slowdns_pub, install_slowdns_on_server, get_node_udp_status,
-    install_udp_stack_on_server, import_slowdns_key, import_slowdns_key_on_server
+    install_udp_stack_on_server, import_slowdns_key, import_slowdns_key_on_server, _sd_pub_ok
 )
 from .states import (
     AdminCustomAccountFSM, AdminUserEditFSM, AdminByIdFSM, AdminAccountEditFSM,
@@ -4082,6 +4082,9 @@ async def _render_slowdns_nodes(call: CallbackQuery):
         btns.append([InlineKeyboardButton(
             text=f"🔐 Import Keypair #{s['id']}", callback_data=f"sd_act:import_key_node:{s['id']}"
         )])
+        btns.append([InlineKeyboardButton(
+            text=f"🏷 Set PUB Profil #{s['id']}", callback_data=f"sd_act:set_pub:{s['id']}"
+        )])
     if not btns:
         lines.append("<i>Belum ada VPS tambahan. Tambah server dulu di Kelola Server.</i>")
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="sd_act:back")])
@@ -4092,18 +4095,33 @@ async def cb_sd_act(call: CallbackQuery, state: FSMContext):
     if not await _guard_admin(call):
         return
     act = call.data.split(":", 1)[1]
+    if act == "set_pub" or act.startswith("set_pub:"):
+        sid = int(act.split(":", 1)[1])
+        await state.set_state(AdminSlowDnsKeyFSM.key)
+        await state.update_data(sd_sid=sid, sd_mode="pub")
+        await _safe_edit(
+            call,
+            f"🏷 <b>Set PUB Profil — node #{sid}</b>\n\n"
+            "Kirim <b>Public Key</b> (64 hex) yang dipakai profil klien node ini.\n"
+            "Server tidak diubah — hanya tampilan/profil bot (cocok untuk stack SC/dnstt).",
+            reply_markup=cancel_kb(f"sd_act:nodes"),
+        )
+        await call.answer()
+        return
     if act == "import_key" or act.startswith("import_key_node:"):
         sid = 0
         if act.startswith("import_key_node:"):
             sid = int(act.split(":", 1)[1])
         await state.set_state(AdminSlowDnsKeyFSM.key)
-        await state.update_data(sd_sid=sid)
+        await state.update_data(sd_sid=sid, sd_mode="key")
         target = f"node #{sid}" if sid else "VPS utama"
         await _safe_edit(
             call,
             f"🔐 <b>Import Keypair SlowDNS — {target}</b>\n\n"
             "Kirim <b>Private Key</b> SlowDNS (64 karakter hex / 32 byte).\n"
             "Public key akan dihitung otomatis dari private key tersebut.\n\n"
+            "⚠️ Kalau yang Anda punya hanya <b>PUBLIC KEY</b> (mis. dari stack SC), "
+            "pakai tombol <b>Set PUB Profil</b>.\n"
             "⚠️ Pesan berisi key akan dihapus otomatis setelah diproses.",
             reply_markup=cancel_kb("sd_act:nodes" if sid else "adm_slowdns_udp"),
         )
@@ -4177,6 +4195,7 @@ async def cb_sd_act(call: CallbackQuery, state: FSMContext):
 async def fsm_sd_import_key(message: Message, state: FSMContext):
     data = await state.get_data()
     sid = int(data.get("sd_sid") or 0)
+    mode = data.get("sd_mode") or "key"
     raw = (message.text or "").strip()
     try:
         await message.delete()
@@ -4185,6 +4204,17 @@ async def fsm_sd_import_key(message: Message, state: FSMContext):
     await state.clear()
     if raw.startswith("/"):
         await message.answer("Import keypair dibatalkan.", reply_markup=cancel_kb("adm_slowdns_udp"))
+        return
+    if mode == "pub":
+        if sid == 0 or not _sd_pub_ok(raw):
+            await message.answer("❌ PUB harus 64 karakter hex.", reply_markup=cancel_kb("adm_slowdns_udp"))
+            return
+        from .system_manager import _save_server_sd_pub
+        await _save_server_sd_pub(sid, raw.lower())
+        await message.answer(
+            f"✅ <b>PUB profil node #{sid} diset</b>\n<code>{html.escape(raw.lower())}</code>\n"
+            "<i>Server tidak diubah.</i>"
+        )
         return
     if sid == 0:
         ok, res = await asyncio.to_thread(import_slowdns_key, raw)
