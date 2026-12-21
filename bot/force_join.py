@@ -84,6 +84,22 @@ class ForceJoinMiddleware(BaseMiddleware):
         if isinstance(event, CallbackQuery) and event.data == "verify_force_join":
             return await handler(event, data)
 
+        # Wajib punya @username Telegram (admin dikecualikan). Tanpa username akun
+        # tak bisa dilacak/dihubungi saat ada masalah, dan rawan akun sekali pakai.
+        if not is_adm and not (getattr(user, "username", "") or "").strip():
+            if isinstance(event, CallbackQuery):
+                await event.answer(
+                    "❌ Akun Telegram Anda belum punya @username. Setel dulu di Pengaturan Telegram, lalu tekan /start.",
+                    show_alert=True,
+                )
+            elif isinstance(event, Message):
+                await event.answer(
+                    "❌ <b>Username Telegram Wajib Ada</b>\n\n"
+                    "Akun Telegram Anda belum memiliki <b>@username</b>, jadi tidak bisa memakai bot ini.\n\n"
+                    "Cara setel: <b>Pengaturan Telegram → Username</b>, isi username, lalu tekan /start kembali."
+                )
+            return
+
         is_ok, missing = await check_user_membership(bot, user.id, force_refresh=False)
         if is_ok:
             return await handler(event, data)
