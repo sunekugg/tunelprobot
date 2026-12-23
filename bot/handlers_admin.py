@@ -16,11 +16,11 @@ import uuid
 import types
 import aiosqlite
 from .sanitize import sanitize_html, custom_html_to_tg
-from aiogram import Router, F, BaseMiddleware
+from aiogram import Router, F, BaseMiddleware, Bot
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
-from .config import DB_PATH, DOMAIN, now_wib
+from .config import DB_PATH, DOMAIN, ADMIN_ID, ENV_PATH, TOKEN_RE, upsert_env, now_wib
 from .db import (
     is_user_admin, has_panel_access, set_admin_role, list_admins,
     get_setting, set_setting, get_effective_limit_ip,
@@ -49,7 +49,7 @@ from .system_manager import (
 from .states import (
     AdminCustomAccountFSM, AdminUserEditFSM, AdminByIdFSM, AdminAccountEditFSM,
     AdminForceJoinFSM, AdminSettingFSM, AdminBroadcastFSM, AdminRestoreFSM,
-    AdminServerFSM, AdminPurgeOverlimitFSM, AdminAddFSM, AdminSlowDnsKeyFSM
+    AdminServerFSM, AdminPurgeOverlimitFSM, AdminAddFSM, AdminSlowDnsKeyFSM, BotSwitchFSM
 )
 
 router = Router()
@@ -4275,3 +4275,177 @@ async def fsm_sd_import_key(message: Message, state: FSMContext):
          "<i>Profil klien otomatis memakai PUB baru ini.</i>")
         if ok else f"❌ <b>Import key {target} gagal</b>\n<pre>{html.escape(res)}</pre>"
     )
+
+
+# === GANTI BOT: TOKEN + ADMIN_ID (khusus ADMIN_ID master di config.env) ===
+_SWITCH_DENIED = "⛔ Hanya ADMIN_ID master (config.env) yang boleh mengganti bot."
+
+
+def _mask_token(tok: str) -> str:
+    head, _, tail = tok.partition(":")
+    return f"{head}:{'*' * 6}{tail[-4:]}" if tail else "***"
+
+
+def _switch_confirm_text(d: dict) -> str:
+    return (
+        "⚠️ <b>Konfirmasi Ganti Bot</b>\n\n"
+        f"• Bot baru: <b>@{html.escape(d.get('new_username') or '?')}</b>\n"
+        f"• Token: <code>{_mask_token(d['new_token'])}</code>\n"
+        f"• ADMIN_ID baru: <code>{d['new_admin_id']}</code>\n\n"
+        "Bot akan <b>restart</b>: sesi bot lama dihapus (webhook + update tertunda), "
+        "semua percakapan yang sedang berjalan terputus.\n\nLanjut?"
+    )
+
+
+def _switch_confirm_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Ganti Bot Sekarang", callback_data="adm_switch_confirm")],
+        [InlineKeyboardButton(text="❌ Batal", callback_data="cancel_fsm:admin_panel")],
+    ])
+
+
+@router.callback_query(F.data == "adm_switch_bot")
+async def cb_adm_switch_bot(call: CallbackQuery, state: FSMContext):
+    if not await _guard_admin(call):
+        return
+    if call.from_user.id != ADMIN_ID:
+        await call.answer(_SWITCH_DENIED, show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(BotSwitchFSM.token)
+    await _safe_edit(
+        call,
+        "🔁 <b>Ganti Bot</b>\n\n"
+        "Kirim <b>token bot baru</b> dari @BotFather (format <code>123456:ABC...</code>).\n\n"
+        "Pesan berisi token dihapus otomatis setelah diverifikasi. Setelah konfirmasi, "
+        "bot restart dan sesi bot lama (webhook + update tertunda) dihapus.",
+        reply_markup=cancel_kb("admin_panel"),
+    )
+    await call.answer()
+
+
+@router.message(BotSwitchFSM.token)
+async def fsm_switch_token(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
+    tok = (message.text or "").strip()
+    try:
+        await message.delete()  # token jangan tinggal di chat
+    except Exception:
+        pass
+    if not TOKEN_RE.match(tok):
+        await message.answer("❌ Format token tidak valid. Kirim ulang token:",
+                             reply_markup=cancel_kb("admin_panel"))
+        return
+    probe = Bot(token=tok)
+    try:
+        me = await probe.get_me()
+    except Exception as e:
+        await message.answer(f"❌ Token ditolak Telegram: <code>{html.escape(str(e)[:200])}</code>\nKirim ulang token:",
+                             reply_markup=cancel_kb("admin_panel"))
+        return
+    finally:
+        await probe.session.close()
+    await state.update_data(new_token=tok, new_username=me.username or "")
+    await state.set_state(BotSwitchFSM.admin_id)
+    await message.answer(
+        f"✅ Token valid: <b>@{html.escape(me.username or str(me.id))}</b>\n\n"
+        f"Kirim <b>admin id</b> baru (angka). Master sekarang: <code>{ADMIN_ID}</code>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=f"Pakai ID sekarang ({ADMIN_ID})", callback_data="adm_switch_keep_id")],
+            [InlineKeyboardButton(text="❌ Batal", callback_data="cancel_fsm:admin_panel")],
+        ]),
+    )
+
+
+@router.message(BotSwitchFSM.admin_id)
+async def fsm_switch_admin_id(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
+    raw = (message.text or "").strip()
+    if not raw.isdigit() or int(raw) < 1:
+        await message.answer("❌ Admin ID harus angka. Kirim ulang:", reply_markup=cancel_kb("admin_panel"))
+        return
+    await state.update_data(new_admin_id=int(raw))
+    await message.answer(_switch_confirm_text(await state.get_data()), reply_markup=_switch_confirm_kb())
+
+
+@router.callback_query(F.data == "adm_switch_keep_id")
+async def cb_adm_switch_keep_id(call: CallbackQuery, state: FSMContext):
+    if call.from_user.id != ADMIN_ID:
+        await call.answer(_SWITCH_DENIED, show_alert=True)
+        return
+    d = await state.get_data()
+    if not d.get("new_token"):
+        await call.answer("Sesi habis. Ulangi dari panel admin.", show_alert=True)
+        return
+    await state.update_data(new_admin_id=ADMIN_ID)
+    await _safe_edit(call, _switch_confirm_text({**d, "new_admin_id": ADMIN_ID}), reply_markup=_switch_confirm_kb())
+    await call.answer()
+
+
+@router.callback_query(F.data == "adm_switch_confirm")
+async def cb_adm_switch_confirm(call: CallbackQuery, state: FSMContext):
+    if not await _guard_admin(call):
+        return
+    if call.from_user.id != ADMIN_ID:
+        await call.answer(_SWITCH_DENIED, show_alert=True)
+        return
+    d = await state.get_data()
+    await state.clear()
+    tok, aid = d.get("new_token"), d.get("new_admin_id")
+    if not tok or not aid:
+        await call.answer("Sesi konfirmasi habis. Ulangi dari panel admin.", show_alert=True)
+        return
+
+    # 1) hapus sesi bot lama: webhook + update tertunda
+    try:
+        await call.bot.delete_webhook(drop_pending_updates=True)
+        old_session = "dihapus ✅"
+    except Exception as e:
+        old_session = f"gagal: {html.escape(str(e)[:80])}"
+
+    # 2) tulis config.env (backup otomatis, atomik, chmod 600)
+    try:
+        bak = await asyncio.to_thread(
+            upsert_env,
+            {"BOT_TOKEN": tok, "TOKEN": tok, "ADMIN_ID": str(aid), "ADMIN_IDS": str(aid)},
+        )
+    except Exception as e:
+        await call.answer(f"❌ Gagal menulis {ENV_PATH}: {e}", show_alert=True)
+        return
+
+    # 3) kabari admin baru lewat token baru (sebelum proses lama mati)
+    notified = True
+    nb = Bot(token=tok)
+    try:
+        await nb.send_message(aid, "🔁 <b>Bot berhasil dipindah ke server ini</b>\n\nToken & ADMIN_ID diperbarui, sesi bot lama dihapus.")
+    except Exception:
+        notified = False
+    finally:
+        await nb.session.close()
+
+    # 4) laporan dulu, restart terakhir (proses ini ikut mati)
+    await _safe_edit(
+        call,
+        "✅ <b>Config bot diperbarui</b>\n\n"
+        f"• Bot: <b>@{html.escape(d.get('new_username') or '?')}</b>\n"
+        f"• ADMIN_ID: <code>{aid}</code>\n"
+        f"• Sesi bot lama: {old_session}\n"
+        f"• Admin baru dikabari: {'ya ✅' if notified else 'gagal ⚠️'}\n"
+        f"• Backup: <code>{html.escape(str(bak or '-'))}</code>\n\n"
+        "Restart <code>tunnel-bot</code> sekarang…",
+        reply_markup=None,
+    )
+    try:
+        await asyncio.create_subprocess_exec(
+            "systemctl", "restart", "--no-block", "tunnel-bot",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+    except Exception:
+        await call.bot.send_message(
+            call.message.chat.id,
+            "⚠️ Config sudah ditulis tapi restart otomatis gagal. Jalankan manual: "
+            "<code>systemctl restart tunnel-bot</code>",
+        )
+    await call.answer()

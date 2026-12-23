@@ -102,3 +102,8 @@ class SelfLimitFSM(StatesGroup):
 
 class SelfExtendFSM(StatesGroup):
     value = State()
+
+
+class BotSwitchFSM(StatesGroup):
+    token = State()
+    admin_id = State()
