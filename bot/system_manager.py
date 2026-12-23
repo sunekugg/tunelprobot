@@ -1886,6 +1886,22 @@ async def restore_from_sh_content(content_text: str) -> tuple[bool, str]:
     except Exception as e:
         return False, f"Gagal memproses restore: {e}"
 
+def _create_notif_text(s_dom, isp_disp, acc_type, tg_id, user_disp, display_uname, exp_disp) -> str:
+    """Teks notifikasi pembuatan akun (format grup/topic). Nilai sudah di-escape."""
+    return (
+        "♻️ <b>BANSOR BERHASIL CAIR</b> ♻️\n"
+        "<b>❀ ━━━━━━━━━━━━━━━ ❀</b>\n"
+        f"<code>DOMAIN   : {html.escape(s_dom)}</code>\n"
+        f"<code>ISP      : {isp_disp}</code>\n"
+        f"<code>PROTO    : {html.escape(acc_type.upper())}</code>\n"
+        f"<code>USER     : {tg_id}</code>\n"
+        + (f"{user_disp}\n" if user_disp else "")
+        + f"<code>USERNAME : {html.escape(display_uname)}</code>\n"
+        f"<code>EXPIRED  : {exp_disp}</code>\n"
+        "<b>❀ ━━━━━━━━━━━━━━━ ❀</b>"
+    )
+
+
 async def send_account_topic_notification(
     bot,
     tg_id: int,
@@ -1923,18 +1939,7 @@ async def send_account_topic_notification(
         tg_uname = ("@" + tg_uname_raw.lstrip("@")) if tg_uname_raw else ""
         # Plain text mention: tanpa <a href> agar Telegram tidak membuat
         # pratinjau profil (nama + foto user). "@user" tetap jadi tag.
-        if tg_uname:
-            user_disp = html.escape(tg_uname)
-        else:
-            # Tanpa @username: tetap teridentifikasi lewat ID, bukan "Pengguna" anonim.
-            user_disp = f"<code>{tg_id}</code>"
-        proto_map = {
-            "ssh": "SSH & Dropbear (WS/TLS)",
-            "trojan": "TROJAN (WS/gRPC/Upgrade)",
-            "vless": "VLESS (WS/gRPC/Upgrade)",
-            "vmess": "VMESS (WS/gRPC/Upgrade)"
-        }
-        proto_str = proto_map.get(acc_type.lower(), acc_type.upper())
+        user_disp = html.escape(tg_uname) if tg_uname else ""
         # ISP = provider VPS node tujuan (cache 24 jam per IP)
         try:
             isp_name = await get_server_isp((srv or {}).get("ip"))
@@ -1943,29 +1948,17 @@ async def send_account_topic_notification(
         # Buang prefix nomor AS (mis. "AS140443 PT Herza ...") di notifikasi.
         isp_clean = re.sub(r"^AS\d+\s+", "", (isp_name or "").strip()) or "-"
         isp_disp = html.escape(isp_clean[:40])
+        # Expired: "2026-12-30 23:59:00" -> "2026-12-30 23:59 WIB"
+        exp_disp = re.sub(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}):\d{2}$", r"\1 WIB", (expired_at or "").strip())
+        if not exp_disp or exp_disp == "Unlimited":
+            exp_disp = html.escape(exp_disp or "-")
+        else:
+            exp_disp = html.escape(exp_disp)
 
-        try:
-            me = await bot.get_me()
-            bot_url = f"https://t.me/{me.username}"
-        except Exception:
-            bot_url = f"https://t.me/{(os.getenv('BOT_USERNAME') or '').lstrip('@')}"
-
-        text = (
-            "🔔 <b>NOTIFIKASI PEMBUATAN AKUN BARU</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"👤 <b>Pengguna:</b> {user_disp}\n"
-            f"⚡ <b>Protokol:</b> <code>{proto_str}</code>\n"
-            f"🔖 <b>Username:</b> <code>{html.escape(display_uname)}</code>\n"
-            f"🌐 <b>Server VPS:</b> <code>{html.escape(s_dom)}</code>\n"
-            f"📶 <b>ISP Server:</b> <code>{isp_disp}</code>\n"
-            f"⏳ <b>Masa Aktif:</b> <code>{html.escape(dur_label)} (Exp: {html.escape(expired_at)})</code>\n"
-            "━━━━━━━━━━━━━━━━━━━━━━"
+        text = _create_notif_text(
+            s_dom, isp_disp, acc_type, tg_id, user_disp, display_uname, exp_disp
         )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🚀 Buat Akun VPN di Bot", url=bot_url)]
-        ])
-        kwargs = {"chat_id": chat_id, "text": text, "reply_markup": kb,
-                  "link_preview_options": {"is_disabled": True}}
+        kwargs = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
         if thread_id:
             kwargs["message_thread_id"] = thread_id
         await bot.send_message(**kwargs)
