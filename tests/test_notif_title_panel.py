@@ -74,6 +74,20 @@ def test_title_handler_truncates():
     assert len(store["notif_create_title"]) == 60
 
 
+def test_btn_handler_saves_and_resets():
+    store = {}
+    _patch(store)
+    m, got = _msg(1, "  🔥  Gas   Bikin Akun ")
+    asyncio.run(ha.fsm_notif_btn(m, FakeState()))
+    assert store["notif_create_btn"] == "🔥 Gas Bikin Akun", store
+    m, got = _msg(1, "-")
+    asyncio.run(ha.fsm_notif_btn(m, FakeState()))
+    assert store["notif_create_btn"] == "", store
+    m, got = _msg(1, "Y" * 80)
+    asyncio.run(ha.fsm_notif_btn(m, FakeState()))
+    assert len(store["notif_create_btn"]) == 40
+
+
 def test_handlers_and_button_registered():
     names = {getattr(getattr(x, "callback", None), "__name__", "") for x in ha.router.callback_query.handlers}
     assert "cb_adm_notif_create_title" in names
@@ -82,6 +96,10 @@ def test_handlers_and_button_registered():
     adm = open(os.path.join(os.path.dirname(__file__), "..", "bot", "handlers_admin.py")).read()
     assert adm.count('callback_data="adm_notif_create_title"') == 1
     assert adm.count('F.data == "adm_notif_create_title"') == 1
+    assert adm.count('callback_data="adm_notif_create_btn"') == 1
+    assert adm.count('F.data == "adm_notif_create_btn"') == 1
+    assert "cb_adm_notif_create_btn" in names and "fsm_notif_btn" in {
+        getattr(getattr(x, "callback", None), "__name__", "") for x in ha.router.message.handlers}
 
 
 if __name__ == "__main__":

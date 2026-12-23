@@ -2401,6 +2401,8 @@ async def cb_adm_login_notif(call: CallbackQuery):
     notif_ca = (await get_setting("notif_create_account")) == "1"
     notif_title = (await get_setting("notif_create_title") or "").strip() or \
         "♻️ BANSOS BERHASIL CAIR ♻️"
+    notif_btn = (await get_setting("notif_create_btn") or "").strip() or \
+        "🚀 Buat Akun VPN di Bot"
     notif_exp = (await get_setting("notif_expired_user")) == "1"
     en_login = (await get_setting("login_notif_enabled")) == "1"
     en_login_ssh = (await get_setting("login_notif_ssh_enabled")) == "1"
@@ -2419,7 +2421,8 @@ async def cb_adm_login_notif(call: CallbackQuery):
         "bila <b>Notifikasi Grup Topic</b> aktif.\n\n"
         f"<b>1) Pembuatan Akun</b> (trial/reguler baru ke topic)\n"
         f"   Status: <code>{st(notif_ca)}</code>\n"
-        f"   Judul: <code>{html.escape(notif_title[:40])}</code>\n\n"
+        f"   Judul: <code>{html.escape(notif_title[:40])}</code>\n"
+        f"   Tombol: <code>{html.escape(notif_btn[:32])}</code>\n\n"
         f"<b>2) Expired</b> (pemberitahuan akun expired ke user)\n"
         f"   Status: <code>{st(notif_exp)}</code>\n\n"
         f"<b>3) Login Baru</b> (setiap ada user login ke topic)\n"
@@ -2432,6 +2435,7 @@ async def cb_adm_login_notif(call: CallbackQuery):
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=f"1) Buat Akun  [{tg(notif_ca)}]", callback_data="adm_notif_create")],
         [InlineKeyboardButton(text="   └ ✏️ Ubah Judul Notif Buat Akun", callback_data="adm_notif_create_title")],
+        [InlineKeyboardButton(text="   └ 🔘 Ubah Label Tombol", callback_data="adm_notif_create_btn")],
         [InlineKeyboardButton(text=f"2) Expired  [{tg(notif_exp)}]", callback_data="adm_notif_expired")],
         [InlineKeyboardButton(text=f"3) Login  [{tg(en_login)}]", callback_data="adm_login_toggle")],
         [InlineKeyboardButton(text=f"   └ Login SSH  [{tg(en_login_ssh)}]", callback_data="adm_login_ssh_toggle")],
@@ -2470,6 +2474,52 @@ async def cb_adm_notif_create_title(call: CallbackQuery, state: FSMContext):
         reply_markup=cancel_kb("adm_login_notif"),
     )
     await call.answer()
+
+
+@router.callback_query(F.data == "adm_notif_create_btn")
+async def cb_adm_notif_create_btn(call: CallbackQuery, state: FSMContext):
+    if not await _guard_admin(call):
+        return
+    cur = (await get_setting("notif_create_btn") or "").strip() or "🚀 Buat Akun VPN di Bot"
+    await state.set_state(NotifTitleFSM.btn)
+    await _safe_edit(
+        call,
+        "🔘 <b>Ubah Label Tombol Notif</b>\n\n"
+        f"Label sekarang:\n<code>{html.escape(cur)}</code>\n\n"
+        "Kirim label baru (teks polos, maks 40 karakter, emoji boleh).\n"
+        "Ketik <code>-</code> untuk kembali ke default.",
+        reply_markup=cancel_kb("adm_login_notif"),
+    )
+    await call.answer()
+
+
+@router.message(NotifTitleFSM.btn)
+async def fsm_notif_btn(message: Message, state: FSMContext):
+    if not await is_user_admin(message.from_user.id):
+        return
+    raw = (message.text or "").strip()
+    await state.clear()
+    if raw == "-":
+        new_btn = ""
+    else:
+        new_btn = " ".join(raw.split())[:40]
+        if not new_btn:
+            await message.answer("❌ Label tidak boleh kosong. Ulangi dari panel.",
+                                 reply_markup=cancel_kb("adm_login_notif"))
+            return
+    await set_setting("notif_create_btn", new_btn)
+    await generate_portable_backup_sh()
+    shown = new_btn or "🚀 Buat Akun VPN di Bot"
+    await message.answer(
+        "✅ <b>Label tombol disimpan</b>\n\nContoh tampilannya:\n"
+        "<b>♻️ BANSOS BERHASIL CAIR ♻️</b>\n<b>❀ ━━━━━━━━━━━━━━━ ❀</b>\n"
+        "<code>DOMAIN   : sggwp.suneku.web.id</code>\n"
+        "<b>❀ ━━━━━━━━━━━━━━━ ❀</b>\n"
+        f"[ <b>{html.escape(shown)}</b> ]",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⬅️ Panel Notifikasi", callback_data="adm_login_notif")],
+        ]),
+    )
 
 
 @router.message(NotifTitleFSM.text)

@@ -1904,6 +1904,7 @@ _BOT_UNAME_CACHE = ""
 
 
 NOTIF_CREATE_TITLE_DEFAULT = "♻️ BANSOS BERHASIL CAIR ♻️"
+NOTIF_CREATE_BTN_DEFAULT = "🚀 Buat Akun VPN di Bot"
 
 
 def _create_notif_text(s_dom, isp_disp, acc_type, tg_id, user_disp, display_uname, exp_disp,
@@ -1995,11 +1996,15 @@ async def send_account_topic_notification(
                 bot_uname = _BOT_UNAME_CACHE = (await bot.get_me()).username or ""
             except Exception:
                 bot_uname = ""
+        try:
+            c_btn = (await get_setting("notif_create_btn") or "").strip() or NOTIF_CREATE_BTN_DEFAULT
+        except Exception:
+            c_btn = NOTIF_CREATE_BTN_DEFAULT
         kb = None
         if bot_uname:
             from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
             kb = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="🚀 Buat Akun VPN di Bot", url=f"https://t.me/{bot_uname}")]
+                [InlineKeyboardButton(text=c_btn[:64], url=f"https://t.me/{bot_uname}")]
             ])
         kwargs = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
         if kb:

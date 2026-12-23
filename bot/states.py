@@ -106,6 +106,7 @@ class SelfExtendFSM(StatesGroup):
 
 class NotifTitleFSM(StatesGroup):
     text = State()
+    btn = State()
 
 
 class BotSwitchFSM(StatesGroup):
