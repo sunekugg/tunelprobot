@@ -1889,7 +1889,7 @@ async def restore_from_sh_content(content_text: str) -> tuple[bool, str]:
 def _create_notif_text(s_dom, isp_disp, acc_type, tg_id, user_disp, display_uname, exp_disp) -> str:
     """Teks notifikasi pembuatan akun (format grup/topic). Nilai sudah di-escape."""
     return (
-        "♻️ <b>BANSOR BERHASIL CAIR</b> ♻️\n"
+        "♻️ <b>BANSOS BERHASIL CAIR</b> ♻️\n"
         "<b>❀ ━━━━━━━━━━━━━━━ ❀</b>\n"
         f"<code>DOMAIN   : {html.escape(s_dom)}</code>\n"
         f"<code>ISP      : {isp_disp}</code>\n"

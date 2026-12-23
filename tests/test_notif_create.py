@@ -19,7 +19,7 @@ def test_notif_format_matches_target():
         "trojan", 8234846737, "@Thecuperz", "sunek-yu***", "2026-12-30 23:59 WIB",
     )
     assert _plain(txt) == (
-        "♻️ BANSOR BERHASIL CAIR ♻️\n"
+        "♻️ BANSOS BERHASIL CAIR ♻️\n"
         "❀ ━━━━━━━━━━━━━━━ ❀\n"
         "DOMAIN   : sggwp.suneku.web.id\n"
         "ISP      : Tencent Building, Kejizhongyi Avenue\n"
