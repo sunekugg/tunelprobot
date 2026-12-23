@@ -24,8 +24,7 @@ def test_notif_format_matches_target():
         "DOMAIN   : sggwp.suneku.web.id\n"
         "ISP      : Tencent Building, Kejizhongyi Avenue\n"
         "PROTO    : TROJAN\n"
-        "USER     : 8234846737\n"
-        "@Thecuperz\n"
+        "USER     : 8234846737 @Thecuperz\n"
         "USERNAME : sunek-yu***\n"
         "EXPIRED  : 2026-12-30 23:59 WIB\n"
         "❀ ━━━━━━━━━━━━━━━ ❀"
@@ -34,7 +33,7 @@ def test_notif_format_matches_target():
 
 def test_notif_without_username_has_no_blank_line():
     txt = _plain(_create_notif_text("a.b", "ISP", "ssh", 42, "", "sunek-aa**", "Unlimited"))
-    assert "USER     : 42\nUSERNAME" in txt, txt
+    assert "USER     : 42 \nUSERNAME" in txt, txt
     assert "\n\n" not in txt, txt
 
 

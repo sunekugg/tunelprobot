@@ -1894,9 +1894,8 @@ def _create_notif_text(s_dom, isp_disp, acc_type, tg_id, user_disp, display_unam
         f"<code>DOMAIN   : {html.escape(s_dom)}</code>\n"
         f"<code>ISP      : {isp_disp}</code>\n"
         f"<code>PROTO    : {html.escape(acc_type.upper())}</code>\n"
-        f"<code>USER     : {tg_id}</code>\n"
-        + (f"{user_disp}\n" if user_disp else "")
-        + f"<code>USERNAME : {html.escape(display_uname)}</code>\n"
+        f"<code>USER     : {tg_id} </code>{user_disp}\n"
+        f"<code>USERNAME : {html.escape(display_uname)}</code>\n"
         f"<code>EXPIRED  : {exp_disp}</code>\n"
         "<b>❀ ━━━━━━━━━━━━━━━ ❀</b>"
     )
