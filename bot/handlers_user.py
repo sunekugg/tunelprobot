@@ -36,7 +36,7 @@ from .formatter import (
 )
 from .login_notifier import send_activity_alert
 from .system_manager import (
-    get_isp_info, parse_duration, format_expired_display, system_user_exists,
+    get_isp_info, parse_duration, calc_expiry, format_expired_display, system_user_exists,
     create_ssh_on_server, delete_ssh_on_server, sync_xray_by_server, get_server_stats,
     format_bytes_human, generate_portable_backup_sh, send_account_topic_notification,
     add_zivpn_on_server, remove_zivpn_on_server, get_server_slowdns_pub
@@ -280,7 +280,7 @@ async def _zivpn_finalize(bot, chat_target, edit_call, uid: int, full_name: str,
     now_dt = now_wib()
     created_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
     td = parse_duration(dur_override or await get_effective_duration(uid))
-    exp_str = (now_dt + td).strftime("%Y-%m-%d %H:%M:%S") if td else "Unlimited"
+    exp_str = calc_expiry(now_dt, td).strftime("%Y-%m-%d %H:%M:%S") if td else "Unlimited"
     # Format tampilan khusus ZiVPN sesuai SPEK: '%d %B %Y %H:%M'
     if exp_str == "Unlimited":
         exp_disp = "Unlimited"
@@ -507,7 +507,7 @@ async def fsm_xray_remark(message: Message, state: FSMContext):
     td = parse_duration(dur_str)
     now_dt = now_wib()
     created_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-    exp_str = (now_dt + td).strftime("%Y-%m-%d %H:%M:%S") if td else "Unlimited"
+    exp_str = calc_expiry(now_dt, td).strftime("%Y-%m-%d %H:%M:%S") if td else "Unlimited"
     exp_disp = format_expired_display(exp_str)
     chosen_lim = int(data.get("limit_ip", -1))
     lim_ip = chosen_lim if chosen_lim >= 0 else await get_effective_limit_ip(uid)
@@ -616,7 +616,7 @@ async def cb_confirm_ssh(call: CallbackQuery, state: FSMContext):
     td = parse_duration(dur_str)
     now_dt = now_wib()
     created_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-    exp_str = (now_dt + td).strftime("%Y-%m-%d %H:%M:%S") if td else "Unlimited"
+    exp_str = calc_expiry(now_dt, td).strftime("%Y-%m-%d %H:%M:%S") if td else "Unlimited"
     exp_disp = format_expired_display(exp_str)
     chosen_lim = int(data.get("limit_ip", -1))
     lim_ip = chosen_lim if chosen_lim >= 0 else await get_effective_limit_ip(uid)
@@ -1628,8 +1628,8 @@ async def fsm_self_extend(message: Message, state: FSMContext):
                     base = cur_dt
             except Exception:
                 pass
-            new_dt = base + td
-            new_exp, disp = new_dt.strftime("%Y-%m-%d %H:%M:%S"), new_dt.strftime("%Y-%m-%d %H:%M:%S")
+            new_dt = calc_expiry(base, td)
+            new_exp = disp = new_dt.strftime("%Y-%m-%d %H:%M:%S")
         await db.execute(
             "UPDATE accounts SET expired_at = ?, is_locked = 0, locked_until = '' WHERE id = ? AND tg_id = ?",
             (new_exp, acc_id, message.from_user.id),

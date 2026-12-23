@@ -204,6 +204,20 @@ def parse_duration(dur_str: str) -> datetime.timedelta | None:
         return datetime.timedelta(hours=val)
     return datetime.timedelta(days=val)
 
+def calc_expiry(base_dt: datetime.datetime, td: datetime.timedelta | None):
+    """Expired = base + durasi.
+
+    Durasi hari dibulatkan ke 23:59:59 hari terakhir (kebiasaan "expired tanggal X"),
+    durasi jam/menit tetap presisi. None = Unlimited.
+    """
+    if not td:
+        return None
+    end = base_dt + td
+    if td.days and td.seconds == 0:
+        end = end.replace(hour=23, minute=59, second=59, microsecond=0)
+    return end
+
+
 def format_expired_display(expired_at: str) -> str:
     if not expired_at or expired_at.lower() == "unlimited":
         return "Unlimited"

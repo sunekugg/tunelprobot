@@ -35,7 +35,7 @@ from .formatter import (
     build_vless_messages, build_vmess_messages, send_multi_part_output
 )
 from .system_manager import (
-    get_isp_info, parse_duration, format_expired_display,
+    get_isp_info, parse_duration, calc_expiry, format_expired_display,
     inspect_remote_node, use_existing_remote_node, install_remote_node_stack,
     create_ssh_on_server, delete_ssh_on_server, lock_ssh_on_server,
     add_zivpn_on_server, remove_zivpn_on_server,
@@ -1263,7 +1263,7 @@ async def _extend_account(acc_id: int, txt: str) -> tuple[bool, str]:
                     base = cur_dt
             except Exception:
                 pass
-            new_exp = (base + td).strftime("%Y-%m-%d %H:%M:%S")
+            new_exp = calc_expiry(base, td).strftime("%Y-%m-%d %H:%M:%S")
         await db.execute(
             "UPDATE accounts SET expired_at = ?, notified_h1 = 0, is_locked = 0, locked_until = '' WHERE id = ?",
             (new_exp, acc_id),
@@ -1443,7 +1443,7 @@ async def fsm_adm_clim(message: Message, state: FSMContext):
     td = parse_duration(dur_str)
     now_dt = now_wib()
     created_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-    exp_str = (now_dt + td).strftime("%Y-%m-%d %H:%M:%S") if td else "Unlimited"
+    exp_str = calc_expiry(now_dt, td).strftime("%Y-%m-%d %H:%M:%S") if td else "Unlimited"
     exp_disp = format_expired_display(exp_str)
     uid = message.from_user.id
 
