@@ -148,6 +148,10 @@ async def init_db():
             "ALTER TABLE servers ADD COLUMN sd_vless_host TEXT DEFAULT ''",
             "ALTER TABLE servers ADD COLUMN sd_vless_ns TEXT DEFAULT ''",
             "ALTER TABLE servers ADD COLUMN sd_vless_key TEXT DEFAULT ''",
+            "ALTER TABLE servers ADD COLUMN sd_ssh_on INTEGER DEFAULT 0",
+            "ALTER TABLE servers ADD COLUMN sd_ssh_host TEXT DEFAULT ''",
+            "ALTER TABLE servers ADD COLUMN sd_ssh_ns TEXT DEFAULT ''",
+            "ALTER TABLE servers ADD COLUMN sd_ssh_key TEXT DEFAULT ''",
         ]:
             try:
                 await db.execute(alter_sql)
@@ -239,7 +243,11 @@ async def get_servers_with_usage(only_active: bool = True) -> list[dict]:
         "COALESCE(sd_vless_on, 0) AS sd_vless_on, "
         "COALESCE(sd_vless_host, '') AS sd_vless_host, "
         "COALESCE(sd_vless_ns, '') AS sd_vless_ns, "
-        "COALESCE(sd_vless_key, '') AS sd_vless_key "
+        "COALESCE(sd_vless_key, '') AS sd_vless_key, "
+        "COALESCE(sd_ssh_on, 0) AS sd_ssh_on, "
+        "COALESCE(sd_ssh_host, '') AS sd_ssh_host, "
+        "COALESCE(sd_ssh_ns, '') AS sd_ssh_ns, "
+        "COALESCE(sd_ssh_key, '') AS sd_ssh_key "
         "FROM servers"
     )
     if only_active:

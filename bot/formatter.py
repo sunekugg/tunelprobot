@@ -236,7 +236,8 @@ def format_hc_block(domain: str, user: str, pub_key: str, record_type: str = "")
     return "\n".join(lines)
 
 
-def format_ssh_output(domain: str, user: str, pwd: str, limit_ip: int, expired_display: str, show_pass: bool = True, pub_key: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
+def format_ssh_output(domain: str, user: str, pwd: str, limit_ip: int, expired_display: str, show_pass: bool = True, pub_key: str | None = None,
+                      slowdns_link: str = "") -> tuple[str, InlineKeyboardMarkup]:
     d_esc, u_esc, e_esc = map(html.escape, (domain, user, expired_display))
     real_pwd = pwd if show_pass else "********"
     p_esc = html.escape(real_pwd)
@@ -270,10 +271,12 @@ def format_ssh_output(domain: str, user: str, pwd: str, limit_ip: int, expired_d
         "OHP + SSH       : 9080\nSquid Proxy     : 3128\n"
         "OpenVPN TCP     : 1194\nOpenVPN SSL     : 442"
     )
+    sd_block = f"<pre>{html.escape(slowdns_link)}</pre>\n" if slowdns_link else ""
     text = (
         f"<pre>{block_info}</pre>\n<pre>{html.escape(block_ports)}</pre>\n"
         f"<pre>{html.escape(line_tls)}</pre>\n<pre>{html.escape(line_ntls)}</pre>\n"
         f"<pre>{html.escape(line_dns)}</pre>\n"
+        f"{sd_block}"
         f"<pre>{html.escape(hc_block)}</pre>\n"
         f"<pre>------------------------------------\n{html.escape(ovpn_url)}\n------------------------------------</pre>"
     )
@@ -283,6 +286,8 @@ def format_ssh_output(domain: str, user: str, pwd: str, limit_ip: int, expired_d
         rows.append([_make_copy_btn("📋 Salin Format TLS (443)", line_tls)])
         rows.append([_make_copy_btn("📋 Salin Format Non-TLS (80)", line_ntls)])
         rows.append([_make_copy_btn("📋 Salin SlowDNS (5300)", line_dns)])
+        if slowdns_link:
+            rows.append([_make_copy_btn("📋 Salin SSH SlowDNS (1FTunnel)", slowdns_link)])
     if pub_key != "-":
         rows.append([_make_copy_btn("📋 Salin Public Key SlowDNS", pub_key)])
     rows.append([InlineKeyboardButton(text="⬅️ Kembali ke Menu", callback_data="menu_main")])

@@ -644,19 +644,35 @@ async def get_server_slowdns_pub(srv: dict | None) -> str:
     return "-"
 
 
-def vless_slowdns_fields(srv: dict | None) -> dict:
-    """Host/NS/key SlowDNS untuk link VLESS node. Kosong di DB = turunan dari server."""
+SLOWDNS_LINK_KINDS = {
+    # kind: (prefix kolom DB, prefix NS default)
+    "vless": ("sd_vless", "nsx-"),
+    "ssh": ("sd_ssh", "ns-"),
+}
+
+
+def slowdns_link_fields(srv: dict | None, kind: str) -> dict:
+    """Host/NS/key link SlowDNS untuk satu tipe link (vless/ssh). Kosong = turunan server."""
+    prefix, ns_prefix = SLOWDNS_LINK_KINDS[kind]
     srv = srv or {}
     dom = (srv.get("domain") or "").strip().lower().lstrip(".")
-    host = (srv.get("sd_vless_host") or "").strip().lower() or dom
-    ns = (srv.get("sd_vless_ns") or "").strip().lower() or (f"nsx-{host}" if host else "")
-    key = (srv.get("sd_vless_key") or "").strip().lower() or (srv.get("sd_pub") or "").strip().lower()
+    host = (srv.get(f"{prefix}_host") or "").strip().lower() or dom
+    ns = (srv.get(f"{prefix}_ns") or "").strip().lower() or (f"{ns_prefix}{host}" if host else "")
+    key = (srv.get(f"{prefix}_key") or "").strip().lower() or (srv.get("sd_pub") or "").strip().lower()
     return {
-        "on": int(srv.get("sd_vless_on") or 0) == 1,
+        "on": int(srv.get(f"{prefix}_on") or 0) == 1,
         "host": host,
         "ns": ns,
         "key": key,
     }
+
+
+def vless_slowdns_fields(srv: dict | None) -> dict:
+    return slowdns_link_fields(srv, "vless")
+
+
+def ssh_slowdns_fields(srv: dict | None) -> dict:
+    return slowdns_link_fields(srv, "ssh")
 
 
 def vless_slowdns_link(uuid_val: str, remark: str, srv: dict | None) -> str:
@@ -671,9 +687,21 @@ def vless_slowdns_link(uuid_val: str, remark: str, srv: dict | None) -> str:
     )
 
 
-async def save_server_vless_sd(server_id: int, **fields) -> None:
-    """Update kolom sd_vless_* server. field yang diizinkan: on, host, ns, key."""
-    allowed = {"on": "sd_vless_on", "host": "sd_vless_host", "ns": "sd_vless_ns", "key": "sd_vless_key"}
+def ssh_slowdns_link(user: str, password: str, srv: dict | None) -> str:
+    """Link SSH tambahan lewat SlowDNS (1FTunnel) milik node akun. '' bila OFF/tidak lengkap."""
+    f = ssh_slowdns_fields(srv)
+    if not f["on"] or not (user and password and f["host"] and f["ns"] and f["key"]):
+        return ""
+    return (
+        f"ssh://{user}:{password}@{f['host']}:22"
+        f"?slowdns={f['ns']}&slowdnskey={f['key']}#{user}"
+    )
+
+
+async def save_server_slowdns(server_id: int, kind: str, **fields) -> None:
+    """Update kolom sd_<kind>_* server. field yang diizinkan: on, host, ns, key."""
+    prefix = SLOWDNS_LINK_KINDS[kind][0]
+    allowed = {"on": f"{prefix}_on", "host": f"{prefix}_host", "ns": f"{prefix}_ns", "key": f"{prefix}_key"}
     sets, vals = [], []
     for k, v in fields.items():
         col = allowed.get(k)
@@ -687,6 +715,10 @@ async def save_server_vless_sd(server_id: int, **fields) -> None:
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
         await db.execute(f"UPDATE servers SET {', '.join(sets)} WHERE id = ?", vals)
         await db.commit()
+
+
+async def save_server_vless_sd(server_id: int, **fields) -> None:
+    await save_server_slowdns(server_id, "vless", **fields)
 
 
 async def get_node_udp_status(srv: dict) -> dict:

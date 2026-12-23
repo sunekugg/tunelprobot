@@ -37,7 +37,7 @@ from .formatter import (
 from .login_notifier import send_activity_alert
 from .system_manager import (
     get_isp_info, parse_duration, calc_expiry, format_expired_display, system_user_exists,
-    vless_slowdns_link,
+    vless_slowdns_link, ssh_slowdns_link,
     create_ssh_on_server, delete_ssh_on_server, sync_xray_by_server, get_server_stats,
     format_bytes_human, generate_portable_backup_sh, send_account_topic_notification,
     add_zivpn_on_server, remove_zivpn_on_server, get_server_slowdns_pub
@@ -642,7 +642,8 @@ async def cb_confirm_ssh(call: CallbackQuery, state: FSMContext):
     await record_account_creation(uid, "ssh", uname, bot=call.bot)
     await generate_portable_backup_sh()
     text, kb = format_ssh_output(s_dom, uname, pwd_val, lim_ip, exp_disp, show_pass=True,
-                                 pub_key=await get_server_slowdns_pub(srv_row))
+                                 pub_key=await get_server_slowdns_pub(srv_row),
+                                 slowdns_link=ssh_slowdns_link(uname, pwd_val, srv_row))
     await add_log(uid, "CREATE_SSH", f"Username: {uname} (Srv #{sid}, Buat: {created_str}, Exp: {exp_str})")
     asyncio.create_task(send_account_topic_notification(call.bot, uid, call.from_user.full_name, "ssh", uname, sid, exp_str, dur_label=dur_str))
     await _safe_edit(call, text, reply_markup=kb)
@@ -700,6 +701,7 @@ async def cb_view_acc(call: CallbackQuery):
         await _safe_edit(call, text, reply_markup=kb)
     else:
         text, kb = format_ssh_output(s_dom, uname, secret, eff_lim, exp_disp, show_pass=(uid == owner_id or adm),
+                                     slowdns_link=ssh_slowdns_link(uname, secret, srv) if (uid == owner_id or adm) else "",
                                      pub_key=await get_server_slowdns_pub(srv))
         await _safe_edit(call, text, reply_markup=kb)
 
