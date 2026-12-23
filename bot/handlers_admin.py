@@ -49,7 +49,8 @@ from .system_manager import (
 from .states import (
     AdminCustomAccountFSM, AdminUserEditFSM, AdminByIdFSM, AdminAccountEditFSM,
     AdminForceJoinFSM, AdminSettingFSM, AdminBroadcastFSM, AdminRestoreFSM,
-    AdminServerFSM, AdminPurgeOverlimitFSM, AdminAddFSM, AdminSlowDnsKeyFSM, BotSwitchFSM
+    AdminServerFSM, AdminPurgeOverlimitFSM, AdminAddFSM, AdminSlowDnsKeyFSM, BotSwitchFSM,
+    NotifTitleFSM
 )
 
 router = Router()
@@ -2398,6 +2399,8 @@ async def cb_adm_login_notif(call: CallbackQuery):
     if not await _guard_admin(call):
         return
     notif_ca = (await get_setting("notif_create_account")) == "1"
+    notif_title = (await get_setting("notif_create_title") or "").strip() or \
+        "♻️ BANSOS BERHASIL CAIR ♻️"
     notif_exp = (await get_setting("notif_expired_user")) == "1"
     en_login = (await get_setting("login_notif_enabled")) == "1"
     en_login_ssh = (await get_setting("login_notif_ssh_enabled")) == "1"
@@ -2415,7 +2418,8 @@ async def cb_adm_login_notif(call: CallbackQuery):
         "Atur tiap jenis notifikasi <b>terpisah</b>. Semua hanya terkirim "
         "bila <b>Notifikasi Grup Topic</b> aktif.\n\n"
         f"<b>1) Pembuatan Akun</b> (trial/reguler baru ke topic)\n"
-        f"   Status: <code>{st(notif_ca)}</code>\n\n"
+        f"   Status: <code>{st(notif_ca)}</code>\n"
+        f"   Judul: <code>{html.escape(notif_title[:40])}</code>\n\n"
         f"<b>2) Expired</b> (pemberitahuan akun expired ke user)\n"
         f"   Status: <code>{st(notif_exp)}</code>\n\n"
         f"<b>3) Login Baru</b> (setiap ada user login ke topic)\n"
@@ -2427,6 +2431,7 @@ async def cb_adm_login_notif(call: CallbackQuery):
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=f"1) Buat Akun  [{tg(notif_ca)}]", callback_data="adm_notif_create")],
+        [InlineKeyboardButton(text="   └ ✏️ Ubah Judul Notif Buat Akun", callback_data="adm_notif_create_title")],
         [InlineKeyboardButton(text=f"2) Expired  [{tg(notif_exp)}]", callback_data="adm_notif_expired")],
         [InlineKeyboardButton(text=f"3) Login  [{tg(en_login)}]", callback_data="adm_login_toggle")],
         [InlineKeyboardButton(text=f"   └ Login SSH  [{tg(en_login_ssh)}]", callback_data="adm_login_ssh_toggle")],
@@ -2449,6 +2454,54 @@ async def cb_adm_notif_create(call: CallbackQuery):
     await generate_portable_backup_sh()
     await call.answer("🟢 Notif Buat Akun DIAKTIFKAN!" if new_val == "1" else "🔴 Notif Buat Akun DINONAKTIFKAN!", show_alert=True)
     await cb_adm_login_notif(call)
+
+@router.callback_query(F.data == "adm_notif_create_title")
+async def cb_adm_notif_create_title(call: CallbackQuery, state: FSMContext):
+    if not await _guard_admin(call):
+        return
+    cur = (await get_setting("notif_create_title") or "").strip() or "♻️ BANSOS BERHASIL CAIR ♻️"
+    await state.set_state(NotifTitleFSM.text)
+    await _safe_edit(
+        call,
+        "✏️ <b>Ubah Judul Notif Buat Akun</b>\n\n"
+        f"Judul sekarang:\n<code>{html.escape(cur)}</code>\n\n"
+        "Kirim judul baru (teks polos, maks 60 karakter, emoji boleh).\n"
+        "Ketik <code>-</code> untuk kembali ke default.",
+        reply_markup=cancel_kb("adm_login_notif"),
+    )
+    await call.answer()
+
+
+@router.message(NotifTitleFSM.text)
+async def fsm_notif_title(message: Message, state: FSMContext):
+    if not await is_user_admin(message.from_user.id):
+        return
+    raw = (message.text or "").strip()
+    await state.clear()
+    if raw == "-":
+        new_title = ""
+    else:
+        new_title = " ".join(raw.split())[:60]
+        if not new_title:
+            await message.answer("❌ Judul tidak boleh kosong. Ulangi dari panel.",
+                                 reply_markup=cancel_kb("adm_login_notif"))
+            return
+    await set_setting("notif_create_title", new_title)
+    await generate_portable_backup_sh()
+    shown = new_title or "♻️ BANSOS BERHASIL CAIR ♻️"
+    await message.answer(
+        "✅ <b>Judul notif buat akun disimpan</b>\n\n"
+        f"<b>{html.escape(shown)}</b>\n"
+        "<b>❀ ━━━━━━━━━━━━━━━ ❀</b>\n"
+        "<code>DOMAIN   : sggwp.suneku.web.id</code>\n"
+        "<code>PROTO    : TROJAN</code>\n"
+        "<code>EXPIRED  : 2026-12-30 23:59 WIB</code>\n"
+        "<b>❀ ━━━━━━━━━━━━━━━ ❀</b>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⬅️ Panel Notifikasi", callback_data="adm_login_notif")],
+        ]),
+    )
+
 
 @router.callback_query(F.data == "adm_notif_expired")
 async def cb_adm_notif_expired(call: CallbackQuery):

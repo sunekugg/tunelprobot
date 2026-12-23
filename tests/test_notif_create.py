@@ -42,6 +42,18 @@ def test_notif_escapes_html():
     assert "<b>.c" not in txt and "a&lt;b&gt;.c" in txt and "u&lt;1&gt;" in txt
 
 
+def test_notif_custom_title():
+    txt = _plain(_create_notif_text("a.b", "ISP", "ssh", 1, "@x", "u**", "-", title="AKUN BARU SUNEK"))
+    assert txt.startswith("AKUN BARU SUNEK\n"), txt
+    # judul kosong -> default
+    assert "BANSOS BERHASIL CAIR" in _plain(_create_notif_text("a.b", "I", "ssh", 1, "", "u**", "-", title=""))
+
+
+def test_notif_title_escaped():
+    txt = _create_notif_text("a.b", "I", "ssh", 1, "", "u**", "-", title="<b>hack</b>")
+    assert "&lt;b&gt;hack&lt;/b&gt;" in txt and "<b>hack" not in txt, txt
+
+
 if __name__ == "__main__":
     for n, fn in list(globals().items()):
         if n.startswith("test_"):

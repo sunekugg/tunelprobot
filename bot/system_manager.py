@@ -1903,10 +1903,18 @@ async def restore_from_sh_content(content_text: str) -> tuple[bool, str]:
 _BOT_UNAME_CACHE = ""
 
 
-def _create_notif_text(s_dom, isp_disp, acc_type, tg_id, user_disp, display_uname, exp_disp) -> str:
-    """Teks notifikasi pembuatan akun (format grup/topic). Nilai sudah di-escape."""
+NOTIF_CREATE_TITLE_DEFAULT = "♻️ BANSOS BERHASIL CAIR ♻️"
+
+
+def _create_notif_text(s_dom, isp_disp, acc_type, tg_id, user_disp, display_uname, exp_disp,
+                       title: str = "") -> str:
+    """Teks notifikasi pembuatan akun (format grup/topic). Nilai sudah di-escape.
+
+    `title` dari setting `notif_create_title` (teks polos, di-escape + ditebalkan).
+    """
+    ttl = html.escape((title or NOTIF_CREATE_TITLE_DEFAULT).strip())
     return (
-        "♻️ <b>BANSOS BERHASIL CAIR</b> ♻️\n"
+        f"<b>{ttl}</b>\n"
         "<b>❀ ━━━━━━━━━━━━━━━ ❀</b>\n"
         f"<code>DOMAIN   : {html.escape(s_dom)}</code>\n"
         f"<code>ISP      : {isp_disp}</code>\n"
@@ -1971,8 +1979,13 @@ async def send_account_topic_notification(
         else:
             exp_disp = html.escape(exp_disp)
 
+        try:
+            c_title = (await get_setting("notif_create_title") or "").strip()
+        except Exception:
+            c_title = ""
         text = _create_notif_text(
-            s_dom, isp_disp, acc_type, tg_id, user_disp, display_uname, exp_disp
+            s_dom, isp_disp, acc_type, tg_id, user_disp, display_uname, exp_disp,
+            title=c_title,
         )
         # Tombol ke bot. getMe sekali per proses (di-cache), env BOT_USERNAME opsional.
         global _BOT_UNAME_CACHE

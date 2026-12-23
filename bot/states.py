@@ -104,6 +104,10 @@ class SelfExtendFSM(StatesGroup):
     value = State()
 
 
+class NotifTitleFSM(StatesGroup):
+    text = State()
+
+
 class BotSwitchFSM(StatesGroup):
     token = State()
     admin_id = State()
