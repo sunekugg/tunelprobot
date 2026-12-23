@@ -25,7 +25,8 @@ def _make_copy_btn(label: str, text_to_copy: str, fallback_cb: str = "copy_hint"
         return InlineKeyboardButton(text=label, copy_text=CopyTextButton(text=text_to_copy))
     return InlineKeyboardButton(text=label, callback_data=fallback_cb)
 
-def build_vless_messages(remark: str, city: str, isp: str, domain: str, uuid_val: str, limit_ip: int, expired_display: str) -> list[tuple[str, InlineKeyboardMarkup]]:
+def build_vless_messages(remark: str, city: str, isp: str, domain: str, uuid_val: str, limit_ip: int, expired_display: str,
+                        slowdns_link: str = "") -> list[tuple[str, InlineKeyboardMarkup]]:
     isp_short = html.escape(get_short_isp(isp))
     r_esc, c_esc, i_esc, d_esc, u_esc, e_esc = map(html.escape, (remark, city, isp, domain, uuid_val, expired_display))
     lim_str = "Unlimited" if int(limit_ip) == 0 else str(limit_ip)
@@ -48,6 +49,9 @@ def build_vless_messages(remark: str, city: str, isp: str, domain: str, uuid_val
         ("         VLESS Upgrade TLS", f"vless://{uuid_val}@{domain}:443?path=/upvless&security=tls&encryption=none&host={domain}&type=httpupgrade&sni={domain}#{remark}"),
         ("        VLESS Upgrade NO TLS", f"vless://{uuid_val}@{domain}:80?path=/upvless&security=none&encryption=none&host={domain}&type=httpupgrade#{remark}"),
     ]
+
+    if slowdns_link:
+        blocks.append(("       VLESS SLOWDNS (1FTunnel)", slowdns_link))
 
     messages = [(info_pre, info_kb)]
     for idx, (title_line, raw_link) in enumerate(blocks):

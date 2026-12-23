@@ -37,6 +37,7 @@ from .formatter import (
 from .login_notifier import send_activity_alert
 from .system_manager import (
     get_isp_info, parse_duration, calc_expiry, format_expired_display, system_user_exists,
+    vless_slowdns_link,
     create_ssh_on_server, delete_ssh_on_server, sync_xray_by_server, get_server_stats,
     format_bytes_human, generate_portable_backup_sh, send_account_topic_notification,
     add_zivpn_on_server, remove_zivpn_on_server, get_server_slowdns_pub
@@ -531,7 +532,9 @@ async def fsm_xray_remark(message: Message, state: FSMContext):
     asyncio.create_task(send_account_topic_notification(message.bot, uid, message.from_user.full_name, proto, remark, sid, exp_str, dur_label=dur_str))
 
     if proto == "vless":
-        await send_multi_part_output(message, build_vless_messages(remark, city, isp, s_dom, u_uuid, lim_ip, exp_disp), replace_first=False)
+        await send_multi_part_output(message, build_vless_messages(
+            remark, city, isp, s_dom, u_uuid, lim_ip, exp_disp,
+            slowdns_link=vless_slowdns_link(u_uuid, remark, srv_row)), replace_first=False)
     elif proto == "vmess":
         await send_multi_part_output(message, build_vmess_messages(remark, city, isp, s_dom, u_uuid, lim_ip, exp_disp), replace_first=False)
     else:
@@ -673,7 +676,9 @@ async def cb_view_acc(call: CallbackQuery):
     srv_ip = (srv or {}).get("ip")
     if acc_type == "vless":
         city, isp = await get_isp_info(srv_ip)
-        await send_multi_part_output(call.message, build_vless_messages(uname, city, isp, s_dom, secret, eff_lim, exp_disp), replace_first=True)
+        await send_multi_part_output(call.message, build_vless_messages(
+            uname, city, isp, s_dom, secret, eff_lim, exp_disp,
+            slowdns_link=vless_slowdns_link(secret, uname, srv)), replace_first=True)
     elif acc_type == "vmess":
         city, isp = await get_isp_info(srv_ip)
         await send_multi_part_output(call.message, build_vmess_messages(uname, city, isp, s_dom, secret, eff_lim, exp_disp), replace_first=True)

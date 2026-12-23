@@ -144,6 +144,10 @@ async def init_db():
             "ALTER TABLE servers ADD COLUMN used_bytes INTEGER DEFAULT 0",
             "ALTER TABLE servers ADD COLUMN speed_mbps INTEGER DEFAULT 0",
             "ALTER TABLE servers ADD COLUMN sd_pub TEXT DEFAULT ''",
+            "ALTER TABLE servers ADD COLUMN sd_vless_on INTEGER DEFAULT 0",
+            "ALTER TABLE servers ADD COLUMN sd_vless_host TEXT DEFAULT ''",
+            "ALTER TABLE servers ADD COLUMN sd_vless_ns TEXT DEFAULT ''",
+            "ALTER TABLE servers ADD COLUMN sd_vless_key TEXT DEFAULT ''",
         ]:
             try:
                 await db.execute(alter_sql)
@@ -231,7 +235,11 @@ async def get_servers_with_usage(only_active: bool = True) -> list[dict]:
         "COALESCE(quota_gb, 0) AS quota_gb, "
         "(SELECT COALESCE(SUM(a.used_bytes), 0) FROM accounts a WHERE COALESCE(a.server_id, 1) = servers.id) AS used_bytes, "
         "COALESCE(speed_mbps, 0) AS speed_mbps, "
-        "COALESCE(sd_pub, '') AS sd_pub "
+        "COALESCE(sd_pub, '') AS sd_pub, "
+        "COALESCE(sd_vless_on, 0) AS sd_vless_on, "
+        "COALESCE(sd_vless_host, '') AS sd_vless_host, "
+        "COALESCE(sd_vless_ns, '') AS sd_vless_ns, "
+        "COALESCE(sd_vless_key, '') AS sd_vless_key "
         "FROM servers"
     )
     if only_active:

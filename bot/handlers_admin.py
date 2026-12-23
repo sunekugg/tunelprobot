@@ -36,6 +36,7 @@ from .formatter import (
 )
 from .system_manager import (
     get_isp_info, parse_duration, calc_expiry, format_expired_display,
+    vless_slowdns_link, save_server_vless_sd, vless_slowdns_fields,
     inspect_remote_node, use_existing_remote_node, install_remote_node_stack,
     create_ssh_on_server, delete_ssh_on_server, lock_ssh_on_server,
     add_zivpn_on_server, remove_zivpn_on_server,
@@ -1483,7 +1484,9 @@ async def fsm_adm_clim(message: Message, state: FSMContext):
         await sync_xray_by_server(sid)
         city, isp = await get_isp_info((srv or {}).get("ip"))
         if ctype == "vless":
-            await send_multi_part_output(message, build_vless_messages(uname, city, isp, s_dom, secret, lim_val, exp_disp))
+            await send_multi_part_output(message, build_vless_messages(
+                uname, city, isp, s_dom, secret, lim_val, exp_disp,
+                slowdns_link=vless_slowdns_link(secret, uname, srv)))
         elif ctype == "vmess":
             await send_multi_part_output(message, build_vmess_messages(uname, city, isp, s_dom, secret, lim_val, exp_disp))
         else:
@@ -4184,6 +4187,7 @@ async def _render_slowdns_panel(call: CallbackQuery):
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📦 Pasang / Perbaiki Stack UDP", callback_data="sd_act:install")],
         [InlineKeyboardButton(text="🖥 SlowDNS di VPS Tambahan", callback_data="sd_act:nodes")],
+        [InlineKeyboardButton(text="🔗 VLESS SlowDNS (1FTunnel) per Node", callback_data="sd_act:vless")],
         [InlineKeyboardButton(text="🔑 Generate Public Key Baru", callback_data="sd_act:regen")],
         [InlineKeyboardButton(text="🔐 Import Keypair Sendiri (Private Key)", callback_data="sd_act:import_key")],
         [InlineKeyboardButton(text="🌐 Regenerate Unit NS (Domain Baru)", callback_data="sd_act:regen_ns")],
@@ -4242,6 +4246,74 @@ async def _render_slowdns_nodes(call: CallbackQuery):
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="sd_act:back")])
     await _safe_edit(call, "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
 
+async def _render_vless_sd(call: CallbackQuery):
+    servers = await get_servers_with_usage(only_active=False)
+    lines = [
+        "<b>🔗 VLESS SlowDNS (1FTunnel)</b>",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "<i>Link <code>vless://…&amp;slowdns=…&amp;slowdnskey=…</code> ditempel ke profil VLESS "
+        "akun sesuai node-nya. OFF = link tidak dikirim.</i>",
+        "",
+    ]
+    btns = []
+    for s in servers:
+        f = vless_slowdns_fields(s)
+        tag = "🟢 ON" if f["on"] else "🔴 OFF"
+        loc = " • lokal" if int(s.get("is_local", 0) or 0) == 1 else ""
+        lines.append(
+            f"• <b>#{s['id']} {html.escape(s['name'])}</b> {tag}{loc}\n"
+            f"  host : <code>{html.escape(f['host'] or '-')}</code>\n"
+            f"  ns   : <code>{html.escape(f['ns'] or '-')}</code>\n"
+            f"  key  : <code>{html.escape((f['key'] or '-')[:24])}{(u'…' if len(f['key'] or '') > 24 else '')}</code>"
+        )
+        sid = s["id"]
+        btns.append([
+            InlineKeyboardButton(text=f"🔁 #{sid} {'Matikan' if f['on'] else 'Aktifkan'}", callback_data=f"sdv:t:{sid}"),
+            InlineKeyboardButton(text=f"✏️ #{sid} Host", callback_data=f"sdv:e:{sid}:host"),
+            InlineKeyboardButton(text=f"✏️ #{sid} NS", callback_data=f"sdv:e:{sid}:ns"),
+        ])
+        btns.append([InlineKeyboardButton(text=f"🔑 #{sid} SlowDNS Key", callback_data=f"sdv:e:{sid}:key")])
+    if not servers:
+        lines.append("<i>Belum ada server.</i>")
+    btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="sd_act:back")])
+    await _safe_edit(call, "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
+
+
+@router.callback_query(F.data.startswith("sdv:"))
+async def cb_sdv(call: CallbackQuery, state: FSMContext):
+    if not await _guard_admin(call):
+        return
+    parts = call.data.split(":")
+    act, sid = parts[1], int(parts[2])
+    if act == "t":
+        srv = await get_server_by_id(sid)
+        cur = 1 if vless_slowdns_fields(srv)["on"] else 0
+        await save_server_vless_sd(sid, on=0 if cur else 1)
+        await generate_portable_backup_sh()
+        await call.answer("🔴 VLESS SlowDNS dimatikan." if cur else "🟢 VLESS SlowDNS diaktifkan.")
+        await _render_vless_sd(call)
+        return
+    field = parts[3]
+    srv = await get_server_by_id(sid)
+    f = vless_slowdns_fields(srv)
+    label = {"host": "Host / Domain", "ns": "NS SlowDNS", "key": "SlowDNS Key (64 hex)"}[field]
+    await state.set_state(AdminSlowDnsKeyFSM.key)
+    await state.update_data(sd_sid=sid, sd_mode=f"vless_{field}")
+    await _safe_edit(
+        call,
+        f"✏️ <b>VLESS SlowDNS — {label} node #{sid}</b>\n\n"
+        f"Nilai sekarang: <code>{html.escape(f[field] or '-')}</code>\n\n"
+        + ("Kirim host/domain yang dipakai link (mis. <code>biz2.sunekvip.my.id</code>)."
+           if field == "host" else
+           "Kirim NS SlowDNS (mis. <code>nsx-biz2.sunekvip.my.id</code>)."
+           if field == "ns" else
+           "Kirim public key SlowDNS 64 hex.")
+        + "\nKetik <code>-</code> untuk mengosongkan (ikut otomatis dari server).",
+        reply_markup=cancel_kb("sd_act:vless"),
+    )
+    await call.answer()
+
+
 @router.callback_query(F.data.startswith("sd_act:"))
 async def cb_sd_act(call: CallbackQuery, state: FSMContext):
     if not await _guard_admin(call):
@@ -4285,6 +4357,10 @@ async def cb_sd_act(call: CallbackQuery, state: FSMContext):
         return
     if act == "nodes":
         await _render_slowdns_nodes(call)
+        await call.answer()
+        return
+    if act == "vless":
+        await _render_vless_sd(call)
         await call.answer()
         return
     if act == "back":
@@ -4349,6 +4425,37 @@ async def fsm_sd_import_key(message: Message, state: FSMContext):
     sid = int(data.get("sd_sid") or 0)
     mode = data.get("sd_mode") or "key"
     raw = (message.text or "").strip()
+    if mode.startswith("vless_"):
+        await state.clear()
+        if raw.startswith("/"):
+            await message.answer("Dibatalkan.", reply_markup=cancel_kb("sd_act:vless"))
+            return
+        field = mode.split("_", 1)[1]
+        if sid <= 0:
+            await message.answer("❌ Node tidak dikenali.", reply_markup=cancel_kb("sd_act:vless"))
+            return
+        val = "" if raw == "-" else raw.lower().strip()
+        val = re.sub(r"^(https?|vless)://", "", val).split("/")[0]
+        if val and field in ("host", "ns") and not re.fullmatch(r"[a-z0-9]([a-z0-9.\-]{1,250}[a-z0-9])?", val):
+            await message.answer("❌ Host/NS tidak valid (huruf, angka, titik, strip).",
+                                 reply_markup=cancel_kb("sd_act:vless"))
+            return
+        if val and field == "key" and not re.fullmatch(r"[0-9a-f]{64}", val):
+            await message.answer("❌ Key harus 64 karakter hex.", reply_markup=cancel_kb("sd_act:vless"))
+            return
+        await save_server_vless_sd(sid, **{field: val})
+        f = vless_slowdns_fields(await get_server_by_id(sid))
+        await message.answer(
+            f"✅ <b>VLESS SlowDNS node #{sid} disimpan</b>\n"
+            f"host : <code>{html.escape(f['host'] or '-')}</code>\n"
+            f"ns   : <code>{html.escape(f['ns'] or '-')}</code>\n"
+            f"key  : <code>{html.escape(f['key'] or '-')}</code>\n"
+            f"status : {'🟢 ON' if f['on'] else '🔴 OFF'}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="⬅️ VLESS SlowDNS", callback_data="sd_act:vless")],
+            ]),
+        )
+        return
     try:
         await message.delete()
     except Exception:

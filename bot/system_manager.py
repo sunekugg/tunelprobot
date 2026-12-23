@@ -644,6 +644,51 @@ async def get_server_slowdns_pub(srv: dict | None) -> str:
     return "-"
 
 
+def vless_slowdns_fields(srv: dict | None) -> dict:
+    """Host/NS/key SlowDNS untuk link VLESS node. Kosong di DB = turunan dari server."""
+    srv = srv or {}
+    dom = (srv.get("domain") or "").strip().lower().lstrip(".")
+    host = (srv.get("sd_vless_host") or "").strip().lower() or dom
+    ns = (srv.get("sd_vless_ns") or "").strip().lower() or (f"nsx-{host}" if host else "")
+    key = (srv.get("sd_vless_key") or "").strip().lower() or (srv.get("sd_pub") or "").strip().lower()
+    return {
+        "on": int(srv.get("sd_vless_on") or 0) == 1,
+        "host": host,
+        "ns": ns,
+        "key": key,
+    }
+
+
+def vless_slowdns_link(uuid_val: str, remark: str, srv: dict | None) -> str:
+    """Link VLESS tambahan lewat SlowDNS (1FTunnel) milik node akun. '' bila OFF/tidak lengkap."""
+    f = vless_slowdns_fields(srv)
+    if not f["on"] or not (uuid_val and f["host"] and f["ns"] and f["key"]):
+        return ""
+    return (
+        f"vless://{uuid_val}@{f['host']}:80?type=ws&path=%2Fvless&security=none"
+        f"&host={f['host']}&encryption=none&slowdns={f['ns']}&slowdnskey={f['key']}"
+        f"#{remark}-slowdns"
+    )
+
+
+async def save_server_vless_sd(server_id: int, **fields) -> None:
+    """Update kolom sd_vless_* server. field yang diizinkan: on, host, ns, key."""
+    allowed = {"on": "sd_vless_on", "host": "sd_vless_host", "ns": "sd_vless_ns", "key": "sd_vless_key"}
+    sets, vals = [], []
+    for k, v in fields.items():
+        col = allowed.get(k)
+        if not col:
+            continue
+        sets.append(f"{col} = ?")
+        vals.append(int(v) if k == "on" else str(v))
+    if not sets:
+        return
+    vals.append(int(server_id))
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        await db.execute(f"UPDATE servers SET {', '.join(sets)} WHERE id = ?", vals)
+        await db.commit()
+
+
 async def get_node_udp_status(srv: dict) -> dict:
     """Status SlowDNS/UDP-Custom/UDPGW live di satu node (satu kali SSH)."""
     script = (
