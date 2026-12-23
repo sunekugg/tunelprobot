@@ -1900,6 +1900,9 @@ async def restore_from_sh_content(content_text: str) -> tuple[bool, str]:
     except Exception as e:
         return False, f"Gagal memproses restore: {e}"
 
+_BOT_UNAME_CACHE = ""
+
+
 def _create_notif_text(s_dom, isp_disp, acc_type, tg_id, user_disp, display_uname, exp_disp) -> str:
     """Teks notifikasi pembuatan akun (format grup/topic). Nilai sudah di-escape."""
     return (
@@ -1971,7 +1974,23 @@ async def send_account_topic_notification(
         text = _create_notif_text(
             s_dom, isp_disp, acc_type, tg_id, user_disp, display_uname, exp_disp
         )
+        # Tombol ke bot. getMe sekali per proses (di-cache), env BOT_USERNAME opsional.
+        global _BOT_UNAME_CACHE
+        bot_uname = (os.getenv("BOT_USERNAME") or "").lstrip("@").strip() or _BOT_UNAME_CACHE
+        if not bot_uname:
+            try:
+                bot_uname = _BOT_UNAME_CACHE = (await bot.get_me()).username or ""
+            except Exception:
+                bot_uname = ""
+        kb = None
+        if bot_uname:
+            from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🚀 Buat Akun VPN di Bot", url=f"https://t.me/{bot_uname}")]
+            ])
         kwargs = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
+        if kb:
+            kwargs["reply_markup"] = kb
         if thread_id:
             kwargs["message_thread_id"] = thread_id
         await bot.send_message(**kwargs)
