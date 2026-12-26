@@ -40,7 +40,7 @@ def build_vless_messages(remark: str, city: str, isp: str, domain: str, uuid_val
         f"Path ws        : /vless\nserviceName    : vless\nPath upgrade   : /upvless\n"
         f"Limit IP       : {lim_str}\nExpired On     : {e_esc}\n{SEP}</pre>"
     )
-    info_kb = InlineKeyboardMarkup(inline_keyboard=[[_make_copy_btn("📋 Salin UUID", uuid_val)]])
+    info_kb = None
 
     blocks = [
         ("            VLESS WS TLS", f"vless://{uuid_val}@{domain}:443?path=/vless&security=tls&encryption=none&host={domain}&type=ws&sni={domain}#{remark}"),
@@ -56,10 +56,10 @@ def build_vless_messages(remark: str, city: str, isp: str, domain: str, uuid_val
     messages = [(info_pre, info_kb)]
     for idx, (title_line, raw_link) in enumerate(blocks):
         msg_text = f"<pre>{SEP}\n{title_line}\n{SEP}</pre>\n<pre>{html.escape(raw_link)}</pre>"
-        rows = [[_make_copy_btn("📋 Salin Link", raw_link)]]
+        rows = []
         if idx == len(blocks) - 1:
             rows.append([InlineKeyboardButton(text="⬅️ Kembali ke Menu", callback_data="menu_main")])
-        messages.append((msg_text, InlineKeyboardMarkup(inline_keyboard=rows)))
+        messages.append((msg_text, InlineKeyboardMarkup(inline_keyboard=rows) if rows else None))
     return messages
 
 def _encode_vmess_json(obj: dict) -> str:
@@ -89,7 +89,7 @@ def build_vmess_messages(remark: str, city: str, isp: str, domain: str, uuid_val
         f"network        : ws,grpc,upgrade\npath ws        : /vmess\nserviceName    : vmess\n"
         f"path upgrade   : /upvmess\nLimit IP       : {lim_str}\nExpired On     : {e_esc}\n{SEP}</pre>"
     )
-    info_kb = InlineKeyboardMarkup(inline_keyboard=[[_make_copy_btn("📋 Salin UUID", uuid_val)]])
+    info_kb = None
 
     blocks = [
         ("            VMESS WS TLS", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 443, "id": uuid_val, "aid": 0, "scy": "auto", "net": "ws", "type": "none", "host": domain, "path": "/vmess", "tls": "tls", "sni": domain})),
@@ -102,10 +102,10 @@ def build_vmess_messages(remark: str, city: str, isp: str, domain: str, uuid_val
     messages = [(info_pre, info_kb)]
     for idx, (title_line, raw_link) in enumerate(blocks):
         msg_text = f"<pre>{SEP}\n{title_line}\n{SEP}</pre>\n<pre>{html.escape(raw_link)}</pre>"
-        rows = [[_make_copy_btn("📋 Salin Link", raw_link)]]
+        rows = []
         if idx == len(blocks) - 1:
             rows.append([InlineKeyboardButton(text="⬅️ Kembali ke Menu", callback_data="menu_main")])
-        messages.append((msg_text, InlineKeyboardMarkup(inline_keyboard=rows)))
+        messages.append((msg_text, InlineKeyboardMarkup(inline_keyboard=rows) if rows else None))
     return messages
 
 async def send_multi_part_output(target_msg: Message, parts: list[tuple[str, InlineKeyboardMarkup]], replace_first: bool = False):
