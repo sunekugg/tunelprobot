@@ -240,14 +240,24 @@ def get_local_ssh_active_ips() -> dict[str, list[str]]:
             pid_user_map[p_id] = resolved_u
             ppid_children_map.setdefault(pp_id, []).append(resolved_u)
 
+    seen_pid: set[str] = set()
     for line in out.splitlines():
         if "ESTAB" not in line or ("sshd" not in line and "dropbear" not in line):
             continue
         parts = line.split()
         if len(parts) < 5:
             continue
+        # Hanya socket login dropbear (local port 90/109/143). Koneksi
+        # outbound user (local port acak) bukan sesi baru -> jangan dihitung
+        # sebagai IP perangkat tambahan.
+        m_local = re.search(r":(\d+)$", parts[3])
+        if not m_local or m_local.group(1) not in ("90", "109", "143"):
+            continue
         remote_ip = parts[4].rsplit(":", 1)[0].strip("[]")
         for pid_str in re.findall(r"pid=(\d+)", line):
+            if pid_str in seen_pid:
+                continue
+            seen_pid.add(pid_str)
             if pid_str in db_map:
                 u_db, ip_db = db_map[pid_str]
                 if u_db and u_db not in SystemUsers:
