@@ -59,6 +59,19 @@ async def _periodic_tg_auto_backup(bot: Bot):
             print(f"[AUTO-BACKUP LOOP ERROR] {e}")
         await asyncio.sleep(6 * 3600)
 
+async def _periodic_ssh_bf_loop(bot: Bot):
+    """Notifikasi brute-force SSH (on/off: setting feat_ssh_bf_notif)."""
+    await asyncio.sleep(90)
+    from .ssh_bruteforce import check_ssh_bruteforce
+    while True:
+        try:
+            if (await get_setting("feat_ssh_bf_notif")) != "0":
+                await check_ssh_bruteforce(bot)
+        except Exception as e:
+            print(f"[SSH-BF LOOP ERROR] {e}")
+        await asyncio.sleep(120)
+
+
 async def _periodic_auto_heal_loop(bot: Bot):
     await asyncio.sleep(60)
     while True:
@@ -555,6 +568,7 @@ async def _periodic_admin_expiry_loop(bot: Bot):
 
 async def scheduler_loop(bot: Bot):
     asyncio.create_task(_periodic_tg_auto_backup(bot))
+    asyncio.create_task(_periodic_ssh_bf_loop(bot))
     asyncio.create_task(_periodic_auto_heal_loop(bot))
     asyncio.create_task(_periodic_ip_guard_loop(bot))
     asyncio.create_task(_periodic_admin_expiry_loop(bot))

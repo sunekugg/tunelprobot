@@ -18,6 +18,7 @@ DEFAULT_SETTINGS = {
     "lock_duration_min": "15",
     "force_join_enabled": "0",
     "feat_referral": "1",
+    "feat_ssh_bf_notif": "1",
     "ref_reward_text": "🎉 <b>BONUS REFERRAL DITERIMA!</b> (+1x Create)\n\nTeman yang Anda undang baru saja membuat akun.\nAnda mendapatkan tambahan <b>+1x Kuota Buat Akun!</b>",
     "feat_self_manage": "1",
     "feat_bug_checker": "1",

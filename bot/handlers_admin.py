@@ -39,6 +39,7 @@ from .system_manager import (
     vless_slowdns_link, ssh_slowdns_link, save_server_slowdns, save_server_vless_sd,
     vless_slowdns_fields, ssh_slowdns_fields, slowdns_link_fields,
     inspect_remote_node, use_existing_remote_node, install_remote_node_stack,
+    migrate_server_accounts,
     create_ssh_on_server, delete_ssh_on_server, lock_ssh_on_server,
     add_zivpn_on_server, remove_zivpn_on_server,
     sync_xray_by_server, update_ssh_banner, sync_banner_all_servers,
@@ -834,10 +835,63 @@ async def cb_adm_srv_del(call: CallbackQuery):
         return
     sid = int(call.data.split(":")[1])
     async with aiosqlite.connect(DB_PATH, timeout=15) as db:
-        await db.execute("DELETE FROM servers WHERE id = ? AND is_local = 0", (sid,))
+        cur = await db.execute("SELECT COUNT(*) FROM accounts WHERE COALESCE(server_id,1) = ?", (sid,))
+        n_acc = (await cur.fetchone())[0]
+    if n_acc == 0:
+        async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+            await db.execute("DELETE FROM servers WHERE id = ? AND is_local = 0", (sid,))
+            await db.commit()
+        await generate_portable_backup_sh()
+        await call.answer("🗑 Server berhasil dihapus!", show_alert=True)
+        await cb_adm_servers(call)
+        return
+
+    servers = await get_servers_with_usage(only_active=True)
+    dests = [s for s in servers if int(s["id"]) != sid]
+    if not dests:
+        await call.answer(f"⚠️ Masih ada {n_acc} akun di server ini dan tidak ada server lain yang aktif. "
+                          "Tambah/aktifkan server lain dulu.", show_alert=True)
+        return
+    btns = []
+    for s in dests:
+        cap = "♾" if s["max_users"] == 0 else str(s["max_users"])
+        btns.append([InlineKeyboardButton(
+            text=f"🔀 Pindah {n_acc} akun → {s['name']} ({s['used_users']}/{cap})",
+            callback_data=f"adm_srv_del_mig:{sid}:{s['id']}"[:64])])
+    btns.append([InlineKeyboardButton(text="❌ Batal", callback_data="adm_servers")])
+    await _safe_edit(
+        call,
+        f"⚠️ <b>Server #{sid} masih punya {n_acc} akun.</b>\n\n"
+        "Sebelum server dihapus, pilih server tujuan. Semua akun (SSH/Xray/ZiVPN) "
+        "dipindahkan — masa aktif, kuota, dan password tetap sama.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=btns),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("adm_srv_del_mig:"))
+async def cb_adm_srv_del_mig(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    _, old_s, new_s = call.data.split(":")
+    old_sid, new_sid = int(old_s), int(new_s)
+    await call.answer("⏳ Memindahkan akun lalu menghapus server...")
+
+    moved, failed = await migrate_server_accounts(old_sid, new_sid)
+
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        await db.execute("DELETE FROM servers WHERE id = ? AND is_local = 0", (old_sid,))
         await db.commit()
     await generate_portable_backup_sh()
-    await call.answer("🗑 Server berhasil dihapus!", show_alert=True)
+    await add_log(call.from_user.id, "ADMIN_SRV_DEL_MIG",
+                  f"Server #{old_sid} dihapus; {len(moved)} akun pindah ke #{new_sid}")
+
+    txt = (f"🗑 <b>Server #{old_sid} dihapus</b>\n\n"
+           f"• <b>Akun dipindah:</b> <code>{len(moved)}</code> → server #{new_sid}\n"
+           f"• <b>Gagal:</b> <code>{len(failed)}</code>")
+    if failed:
+        txt += f"\n\n<b>Gagal (masih di server lama/hilang):</b>\n<code>{html.escape(', '.join(failed[:10]))}</code>"
+    await call.bot.send_message(call.message.chat.id, txt)
     await cb_adm_servers(call)
 
 # === FITUR ADMIN LAINNYA ===
@@ -3813,6 +3867,7 @@ async def _render_adm_feat_toggles() -> tuple[str, InlineKeyboardMarkup]:
     f_sub = (await get_setting("feat_smart_sub")) != "0"
     f_lb = (await get_setting("feat_smart_lb")) != "0"
     f_ref = (await get_setting("feat_referral")) != "0"
+    f_bf = (await get_setting("feat_ssh_bf_notif") or "1") != "0"
     cd_sec = await get_setting("bug_scan_cooldown") or "20"
 
     text = (
@@ -3825,6 +3880,7 @@ async def _render_adm_feat_toggles() -> tuple[str, InlineKeyboardMarkup]:
         f"5️⃣ <b>🔗 Smart Subscription Link (Auto-Update):</b> <code>{'🟢 ON' if f_sub else '🔴 OFF'}</code>\n"
         f"6️⃣ <b>⚖️ Smart Load-Balancer &amp; Rekomendasi:</b> <code>{'🟢 ON' if f_lb else '🔴 OFF'}</code>\n"
         f"7️⃣ <b>🎁 Referral Otomatis (+1x Create):</b> <code>{'🟢 ON' if f_ref else '🔴 OFF'}</code>\n"
+        f"8️⃣ <b>🛡 Notifikasi Brute-Force SSH (admin):</b> <code>{'🟢 ON' if f_bf else '🔴 OFF'}</code>\n"
         "━━━━━━━━━━━━━━━━━━━━━━\n"
         "💡 <i>Klik tombol di bawah untuk mengaktifkan (ON) atau menonaktifkan (OFF) masing-masing fitur secara langsung.</i>"
     )
@@ -3858,6 +3914,10 @@ async def _render_adm_feat_toggles() -> tuple[str, InlineKeyboardMarkup]:
             text=f"{'🟢 ON' if f_ref else '🔴 OFF'} — 7. Referral Otomatis (+1x Create)",
             callback_data="adm_toggle_feat:feat_referral"
         )],
+        [InlineKeyboardButton(
+            text=f"{'🟢 ON' if f_bf else '🔴 OFF'} — 8. Notifikasi Brute-Force SSH (admin)",
+            callback_data="adm_toggle_feat:feat_ssh_bf_notif"
+        )],
         [InlineKeyboardButton(text="🎨 Ganti Tema Tampilan Bot (Tree-Box / Card)", callback_data="adm_ui_theme")],
         [InlineKeyboardButton(text="🩺 Cek Kesehatan Semua Preset Bug", callback_data="adm_check_presets_health")],
         [InlineKeyboardButton(text="🩺 Cek & Auto-Heal Semua Server Sekarang", callback_data="adm_run_heal_now")],
@@ -3878,6 +3938,7 @@ async def cb_adm_toggle_feat(call: CallbackQuery):
         "feat_smart_sub": "Smart Subscription Link (Auto-Update)",
         "feat_smart_lb": "Smart Load-Balancer & Rekomendasi Server",
         "feat_referral": "Referral Otomatis (+1x Create per Teman)",
+        "feat_ssh_bf_notif": "Notifikasi Brute-Force SSH (admin)",
     }
     if key not in allowed_keys:
         return

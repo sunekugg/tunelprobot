@@ -881,6 +881,65 @@ async def install_slowdns_on_server(server_id: int) -> tuple[bool, str]:
     return False, f"Gagal install SlowDNS di #{server_id}: {err[:300]}"
 
 
+async def migrate_account(acc_id: int, new_sid: int) -> tuple[bool, str]:
+    """Pindahkan satu akun ke server lain (logika sama dengan fitur Pindah Server user)."""
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute(
+            "SELECT acc_type, username, password_or_uuid, is_locked, COALESCE(server_id,1) "
+            "FROM accounts WHERE id = ?", (acc_id,)
+        ) as cur:
+            row = await cur.fetchone()
+    if not row:
+        return False, "akun tidak ditemukan"
+    acc_type, uname, secret, is_locked, old_sid = row
+    if int(old_sid) == int(new_sid):
+        return True, "sudah di server itu"
+
+    if acc_type == "zivpn":
+        ok_add, add_msg = await add_zivpn_on_server(new_sid, secret)
+        if not ok_add:
+            return False, f"gagal add zivpn: {add_msg}"
+        await remove_zivpn_on_server(old_sid, secret)
+    elif acc_type == "ssh":
+        if not await create_ssh_on_server(new_sid, uname, secret):
+            return False, "gagal buat user SSH di tujuan"
+        if int(is_locked or 0) == 1:
+            await lock_ssh_on_server(new_sid, uname, lock=True)
+        await delete_ssh_on_server(old_sid, uname)
+
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        await db.execute("UPDATE accounts SET server_id = ? WHERE id = ?", (int(new_sid), acc_id))
+        await db.commit()
+
+    if acc_type in ("vless", "vmess", "trojan"):
+        await sync_xray_by_server(old_sid)
+        await sync_xray_by_server(new_sid)
+    elif acc_type == "ssh":
+        await sync_ssh_bw_rules_on_server(old_sid)
+        await sync_ssh_bw_rules_on_server(new_sid)
+    return True, "ok"
+
+
+async def migrate_server_accounts(old_sid: int, new_sid: int) -> tuple[list[str], list[str]]:
+    """Pindahkan SEMUA akun server lama ke server baru sebelum server dihapus.
+
+    Return (moved_usernames, failed_usernames). Akun yang gagal dipindah tetap
+    terikat ke server lama (yang akan dihapus) — dilaporkan ke admin.
+    """
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute(
+            "SELECT id, username FROM accounts WHERE COALESCE(server_id,1) = ?", (int(old_sid),)
+        ) as cur:
+            rows = await cur.fetchall()
+    moved, failed = [], []
+    for acc_id, uname in rows:
+        ok, why = await migrate_account(acc_id, new_sid)
+        (moved if ok else failed).append(uname)
+        if not ok:
+            print(f"[MIGRATE SRV ERROR] {uname}: {why}")
+    return moved, failed
+
+
 async def create_ssh_on_server(server_id: int, username: str, password: str) -> bool:
     srv = await get_server_by_id(server_id)
     if not srv or srv.get("is_local", 1) == 1:
