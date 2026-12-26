@@ -18,7 +18,18 @@ try:
 except ImportError:
     HAS_COPY_BTN = False
 
-SEP = "————————————————————————————————————"
+LEBAR = 68
+SEP = "─" * LEBAR
+
+
+def _title_line(title: str) -> str:
+    """Garis + judul terpusat selebar LEBAR."""
+    return f"{SEP}\n{title.center(LEBAR).rstrip()}\n{SEP}"
+
+
+TITLE_VLESS = _title_line("VLESS")
+TITLE_VMESS = _title_line("VMESS")
+TITLE_TROJAN = _title_line("TROJAN")
 
 def _make_copy_btn(label: str, text_to_copy: str, fallback_cb: str = "copy_hint") -> InlineKeyboardButton:
     if HAS_COPY_BTN and 1 <= len(text_to_copy) <= 256:
@@ -32,7 +43,7 @@ def build_vless_messages(remark: str, city: str, isp: str, domain: str, uuid_val
     lim_str = "Unlimited" if int(limit_ip) == 0 else str(limit_ip)
 
     info_pre = (
-        f"<pre>ID • {isp_short}:\n{SEP}\n               VLESS\n{SEP}\n"
+        f"<pre>ID • {isp_short}:\n{TITLE_VLESS}\n"
         f"Remarks        : {r_esc}\nCITY           : {c_esc}\nISP            : {i_esc}\n"
         f"Domain         : {d_esc}\nPort TLS       : 443,8443\nPort none TLS  : 80,8080\n"
         f"Port any       : 2052,2053,8880\n"
@@ -43,19 +54,19 @@ def build_vless_messages(remark: str, city: str, isp: str, domain: str, uuid_val
     info_kb = None
 
     blocks = [
-        ("            VLESS WS TLS", f"vless://{uuid_val}@{domain}:443?path=/vless&security=tls&encryption=none&host={domain}&type=ws&sni={domain}#{remark}"),
-        ("          VLESS WS NO TLS", f"vless://{uuid_val}@{domain}:80?path=/vless&security=none&encryption=none&host={domain}&type=ws#{remark}"),
-        ("             VLESS GRPC", f"vless://{uuid_val}@{domain}:443?mode=gun&security=tls&encryption=none&type=grpc&serviceName=vless&sni={domain}#{remark}"),
-        ("         VLESS Upgrade TLS", f"vless://{uuid_val}@{domain}:443?path=/upvless&security=tls&encryption=none&host={domain}&type=httpupgrade&sni={domain}#{remark}"),
-        ("        VLESS Upgrade NO TLS", f"vless://{uuid_val}@{domain}:80?path=/upvless&security=none&encryption=none&host={domain}&type=httpupgrade#{remark}"),
+        ("VLESS WS TLS", f"vless://{uuid_val}@{domain}:443?path=/vless&security=tls&encryption=none&host={domain}&type=ws&sni={domain}#{remark}"),
+        ("VLESS WS NO TLS", f"vless://{uuid_val}@{domain}:80?path=/vless&security=none&encryption=none&host={domain}&type=ws#{remark}"),
+        ("VLESS GRPC", f"vless://{uuid_val}@{domain}:443?mode=gun&security=tls&encryption=none&type=grpc&serviceName=vless&sni={domain}#{remark}"),
+        ("VLESS Upgrade TLS", f"vless://{uuid_val}@{domain}:443?path=/upvless&security=tls&encryption=none&host={domain}&type=httpupgrade&sni={domain}#{remark}"),
+        ("VLESS Upgrade NO TLS", f"vless://{uuid_val}@{domain}:80?path=/upvless&security=none&encryption=none&host={domain}&type=httpupgrade#{remark}"),
     ]
 
     if slowdns_link:
-        blocks.append(("       VLESS SLOWDNS (1FTunnel)", slowdns_link))
+        blocks.append(("VLESS SLOWDNS (1FTunnel)", slowdns_link))
 
     messages = [(info_pre, info_kb)]
     for idx, (title_line, raw_link) in enumerate(blocks):
-        msg_text = f"<pre>{SEP}\n{title_line}\n{SEP}</pre>\n<pre>{html.escape(raw_link)}</pre>"
+        msg_text = f"<pre>{_title_line(title_line.strip())}</pre>\n<pre>{html.escape(raw_link)}</pre>"
         rows = []
         if idx == len(blocks) - 1:
             rows.append([InlineKeyboardButton(text="⬅️ Kembali ke Menu", callback_data="menu_main")])
@@ -101,7 +112,7 @@ def build_vmess_messages(remark: str, city: str, isp: str, domain: str, uuid_val
     lim_str = "Unlimited" if int(limit_ip) == 0 else str(limit_ip)
 
     info_pre = (
-        f"<pre>ID • {isp_short}:\n{SEP}\n               VMESS\n{SEP}\n"
+        f"<pre>ID • {isp_short}:\n{TITLE_VMESS}\n"
         f"Remarks        : {r_esc}\nCITY           : {c_esc}\nISP            : {i_esc}\n"
         f"Domain         : {d_esc}\nPort TLS       : 443,8443\nPort none TLS  : 80,8080\n"
         f"Port any       : 2052,2053,8880\n"
@@ -112,16 +123,16 @@ def build_vmess_messages(remark: str, city: str, isp: str, domain: str, uuid_val
     info_kb = None
 
     blocks = [
-        ("            VMESS WS TLS", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 443, "id": uuid_val, "aid": 0, "scy": "auto", "net": "ws", "type": "none", "host": domain, "path": "/vmess", "tls": "tls", "sni": domain})),
-        ("          VMESS WS NO TLS", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 80, "id": uuid_val, "aid": 0, "scy": "auto", "net": "ws", "type": "none", "host": domain, "path": "/vmess", "tls": ""})),
-        ("             VMESS GRPC", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 443, "id": uuid_val, "aid": 0, "scy": "auto", "net": "grpc", "type": "gun", "host": domain, "path": "vmess", "tls": "tls", "sni": domain})),
-        ("         VMESS Upgrade TLS", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 443, "id": uuid_val, "aid": 0, "scy": "auto", "net": "httpupgrade", "type": "none", "host": domain, "path": "/upvmess", "tls": "tls", "sni": domain})),
-        ("        VMESS Upgrade NO TLS", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 80, "id": uuid_val, "aid": 0, "scy": "auto", "net": "httpupgrade", "type": "none", "host": domain, "path": "/upvmess", "tls": ""})),
+        ("VMESS WS TLS", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 443, "id": uuid_val, "aid": 0, "scy": "auto", "net": "ws", "type": "none", "host": domain, "path": "/vmess", "tls": "tls", "sni": domain})),
+        ("VMESS WS NO TLS", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 80, "id": uuid_val, "aid": 0, "scy": "auto", "net": "ws", "type": "none", "host": domain, "path": "/vmess", "tls": ""})),
+        ("VMESS GRPC", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 443, "id": uuid_val, "aid": 0, "scy": "auto", "net": "grpc", "type": "gun", "host": domain, "path": "vmess", "tls": "tls", "sni": domain})),
+        ("VMESS Upgrade TLS", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 443, "id": uuid_val, "aid": 0, "scy": "auto", "net": "httpupgrade", "type": "none", "host": domain, "path": "/upvmess", "tls": "tls", "sni": domain})),
+        ("VMESS Upgrade NO TLS", _encode_vmess_json({"v": "2", "ps": remark, "add": domain, "port": 80, "id": uuid_val, "aid": 0, "scy": "auto", "net": "httpupgrade", "type": "none", "host": domain, "path": "/upvmess", "tls": ""})),
     ]
 
     messages = [(info_pre, info_kb)]
     for idx, (title_line, raw_link) in enumerate(blocks):
-        msg_text = f"<pre>{SEP}\n{title_line}\n{SEP}</pre>\n<pre>{html.escape(raw_link)}</pre>"
+        msg_text = f"<pre>{_title_line(title_line.strip())}</pre>\n<pre>{html.escape(raw_link)}</pre>"
         rows = []
         if idx == len(blocks) - 1:
             rows.append([InlineKeyboardButton(text="⬅️ Kembali ke Menu", callback_data="menu_main")])
@@ -149,7 +160,7 @@ def format_trojan_output(remark: str, city: str, isp: str, domain: str, uuid_val
     upg_link = f"trojan://{uuid_val}@{domain}:443?path=/uptrojan&security=tls&host={domain}&type=httpupgrade&sni={domain}#{remark}"
 
     block_info = (
-        f"ID • {isp_short}:\n{SEP}\n               TROJAN\n{SEP}\n"
+        f"ID • {isp_short}:\n{TITLE_TROJAN}\n"
         f"Remarks        : {r_esc}\nCITY           : {c_esc}\nISP            : {i_esc}\n"
         f"Domain         : {d_esc}\nPort TLS       : 443,8443\nPort none TLS  : 80,8080\n"
         f"Port any       : 2052,2053,8880\nKey            : {u_esc}\n"
@@ -158,9 +169,9 @@ def format_trojan_output(remark: str, city: str, isp: str, domain: str, uuid_val
     )
     text = (
         f"<pre>{block_info}</pre>\n"
-        f"<pre>{SEP}\n            TROJAN WS TLS\n{SEP}</pre>\n<pre>{html.escape(ws_link)}</pre>\n"
-        f"<pre>{SEP}\n             TROJAN GRPC\n{SEP}</pre>\n<pre>{html.escape(grpc_link)}</pre>\n"
-        f"<pre>{SEP}\n         TROJAN Upgrade TLS\n{SEP}</pre>\n<pre>{html.escape(upg_link)}</pre>"
+        f"<pre>{_title_line('TROJAN WS TLS')}</pre>\n<pre>{html.escape(ws_link)}</pre>\n"
+        f"<pre>{_title_line('TROJAN GRPC')}</pre>\n<pre>{html.escape(grpc_link)}</pre>\n"
+        f"<pre>{_title_line('TROJAN Upgrade TLS')}</pre>\n<pre>{html.escape(upg_link)}</pre>"
     )
     rows = [
         [_make_copy_btn("📋 Salin Link WS TLS", ws_link)],
