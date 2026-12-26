@@ -968,7 +968,11 @@ async def cb_adm_online(call: CallbackQuery):
             page = max(0, int(parts[2]))
         except ValueError:
             page = 0
+    await _render_online(call, mode, page)
+    await call.answer()
 
+
+async def _render_online(call: CallbackQuery, mode: str, page: int):
     src = await _online_sources()
     ssh_map = src["ssh"]
     zivpn_ips = src["zivpn"]
@@ -1066,7 +1070,10 @@ async def cb_adm_online(call: CallbackQuery):
     lines.append(f"<i>Total online saat ini: {online_count} akun</i>")
 
     for _, acc_id, uname in chunk:
-        btns.append([InlineKeyboardButton(text=f"⚙️ Kelola: {uname}", callback_data=f"adm_acc_detail:{acc_id}")])
+        row_btn = [InlineKeyboardButton(text=f"⚙️ Kelola: {uname}", callback_data=f"adm_acc_detail:{acc_id}")]
+        if mode == "offline":
+            row_btn.append(InlineKeyboardButton(text="🗑 Hapus", callback_data=f"adm_online_del:{acc_id}:f:{page}"))
+        btns.append(row_btn)
 
     nav = []
     if page > 0:
@@ -1086,7 +1093,46 @@ async def cb_adm_online(call: CallbackQuery):
                  InlineKeyboardButton(text="🔓 Unlock Semua", callback_data="adm_unlock_all")])
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin_panel")])
     await _safe_edit(call, "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
-    await call.answer()
+
+
+@router.callback_query(F.data.startswith("adm_online_del:"))
+async def cb_adm_online_del(call: CallbackQuery):
+    """Hapus satu akun dari daftar offline (langsung, tanpa konfirmasi berlapis)."""
+    if not await _guard_admin(call):
+        return
+    _, raw_id, _mode, raw_page = (call.data or "").split(":")
+    acc_id = int(raw_id)
+    page = int(raw_page or 0)
+
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute("SELECT acc_type, username, COALESCE(server_id,1) FROM accounts WHERE id = ?",
+                              (acc_id,)) as cur:
+            row = await cur.fetchone()
+    if not row:
+        await call.answer("Akun sudah tidak ada.", show_alert=True)
+        return
+    acc_type, uname, sid = row
+
+    # Jangan bunuh akun yang ternyata sedang online (status dihitung ulang saat klik).
+    src = await _online_sources()
+    if (uname in src["ssh"]) if acc_type == "ssh" else (uname in src["xray"]):
+        await call.answer("⚠️ Akun ini sedang ONLINE — tidak dihapus.", show_alert=True)
+        return
+
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        await db.execute("DELETE FROM accounts WHERE id = ?", (acc_id,))
+        await db.commit()
+    if acc_type == "ssh":
+        await delete_ssh_on_server(sid, uname)
+    elif acc_type == "zivpn":
+        await remove_zivpn_on_server(sid, uname)
+    else:
+        await sync_xray_by_server(sid)
+    await generate_portable_backup_sh()
+    await add_log(call.from_user.id, "ADMIN_DEL_OFFLINE", f"Hapus akun offline {acc_type} {uname}")
+
+    await call.answer(f"🗑 {uname} dihapus.")
+    await _render_online(call, "offline", page)
 
 
 @router.callback_query(F.data == "adm_accounts")
