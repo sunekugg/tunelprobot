@@ -155,15 +155,43 @@ def get_local_xray_active_ips(window_seconds: int = 120) -> dict[str, list[str]]
             m_email = re.search(r"email:\s*([a-zA-Z0-9_-]+)", line)
             m_ip = re.search(r"from\s+(?:tcp:)?([0-9a-fA-F\.:]+):\d+", line)
             if m_email and m_ip:
+                # Jangan buang loopback: di node, nginx selalu meneruskan dari
+                # 127.0.0.1 → tanpa ini semua akun Xray node tampil offline.
                 ip = m_ip.group(1).strip("[]")
-                if ip not in ("127.0.0.1", "::1", "0.0.0.0"):
-                    active.setdefault(m_email.group(1), set()).add(ip)
+                active.setdefault(m_email.group(1), set()).add(ip)
     except Exception:
         pass
     return {k: sorted(list(v)) for k, v in active.items()}
 
 def _get_dropbear_pid_user_map() -> dict[str, tuple[str, str]]:
     pid_map: dict[str, tuple[str, str]] = {}
+    pat = re.compile(
+        r"(?:dropbear[\w.-]*)?\[(\d+)\].*?(?:Password|Pubkey) auth succeeded for '([^']+)' from (\S+?)(?::(\d+))?\s*$"
+    )
+
+    def _scan(lines):
+        for ln in lines:
+            m = pat.search(ln)
+            if m:
+                pid_map[m.group(1)] = (m.group(2), m.group(3).strip("[]"))
+
+    # Sumber 0: journal (unit dropbear-2019/1forcr log ke journal, tanpa auth.log).
+    try:
+        out = subprocess.check_output(
+            ["journalctl", "-n", "1500", "--no-pager", "-o", "cat"],
+            text=True, stderr=subprocess.DEVNULL, timeout=6,
+        )
+        _scan(out.splitlines())
+    except Exception:
+        pass
+    # Sumber 0b: dropbear -EF menulis ke /var/log/dropbear.log.
+    try:
+        if os.path.exists("/var/log/dropbear.log"):
+            _scan(subprocess.check_output(["tail", "-n", "2000", "/var/log/dropbear.log"],
+                                          text=True, stderr=subprocess.DEVNULL, timeout=6).splitlines())
+    except Exception:
+        pass
+
     for log_p in ("/var/log/auth.log", "/var/log/syslog"):
         if not os.path.exists(log_p):
             continue
