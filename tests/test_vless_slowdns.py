@@ -53,11 +53,11 @@ def test_vless_messages_get_extra_block():
     with_sd = build_vless_messages("acc", "city", "ISP", "dom.com", UUID, 2,
                                    "2026-12-30 23:59 WIB",
                                    slowdns_link=vless_slowdns_link(UUID, "acc", SRV))
-    assert len(with_sd) == len(base) + 1, (len(base), len(with_sd))
-    title, _kb = with_sd[-1]
+    assert len(base) == 1 and len(with_sd) == 1, (len(base), len(with_sd))
+    title = with_sd[0][0]
     assert "SLOWDNS" in title and "slowdnskey=" in title
     # blok terakhir tetap memuat tombol kembali
-    assert with_sd[-1][1].inline_keyboard[-1][0].callback_data == "menu_main"
+    assert with_sd[0][1].inline_keyboard[-1][0].callback_data == "menu_main"
 
 
 SSH_SRV = dict(SRV, sd_vless_on=0, sd_ssh_on=1)

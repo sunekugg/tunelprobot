@@ -60,7 +60,27 @@ def build_vless_messages(remark: str, city: str, isp: str, domain: str, uuid_val
         if idx == len(blocks) - 1:
             rows.append([InlineKeyboardButton(text="⬅️ Kembali ke Menu", callback_data="menu_main")])
         messages.append((msg_text, InlineKeyboardMarkup(inline_keyboard=rows) if rows else None))
-    return messages
+    return _merge_parts(messages)
+
+
+def _join_block(prev: str, part: str) -> str:
+    return f"{prev}\n{part}" if prev else part
+
+
+def _merge_parts(parts: list[tuple[str, InlineKeyboardMarkup | None]], limit: int = 4096) -> list[tuple[str, InlineKeyboardMarkup | None]]:
+    """Gabung semua blok jadi satu pesan; pecah hanya bila > limit Telegram.
+
+    ponytail: batas 4096 hardcoded — Telegram, bukan config. Naikkan param
+    kalau API berubah.
+    """
+    merged: list[tuple[str, InlineKeyboardMarkup | None]] = []
+    for txt, kb in parts:
+        if merged and len(_join_block(merged[-1][0], txt)) <= limit:
+            merged[-1] = (_join_block(merged[-1][0], txt), kb or merged[-1][1])
+        else:
+            merged.append((txt, kb))
+    return merged
+
 
 def _encode_vmess_json(obj: dict) -> str:
     raw_json = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
@@ -106,7 +126,7 @@ def build_vmess_messages(remark: str, city: str, isp: str, domain: str, uuid_val
         if idx == len(blocks) - 1:
             rows.append([InlineKeyboardButton(text="⬅️ Kembali ke Menu", callback_data="menu_main")])
         messages.append((msg_text, InlineKeyboardMarkup(inline_keyboard=rows) if rows else None))
-    return messages
+    return _merge_parts(messages)
 
 async def send_multi_part_output(target_msg: Message, parts: list[tuple[str, InlineKeyboardMarkup]], replace_first: bool = False):
     for idx, (txt, kb) in enumerate(parts):
@@ -143,7 +163,6 @@ def format_trojan_output(remark: str, city: str, isp: str, domain: str, uuid_val
         f"<pre>{SEP}\n         TROJAN Upgrade TLS\n{SEP}</pre>\n<pre>{html.escape(upg_link)}</pre>"
     )
     rows = [
-        [_make_copy_btn("📋 Salin Key / UUID", uuid_val)],
         [_make_copy_btn("📋 Salin Link WS TLS", ws_link)],
         [_make_copy_btn("📋 Salin Link gRPC", grpc_link)],
         [_make_copy_btn("📋 Salin Link HTTPUpgrade", upg_link)],
