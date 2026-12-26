@@ -1091,8 +1091,103 @@ async def _render_online(call: CallbackQuery, mode: str, page: int):
     ])
     btns.append([InlineKeyboardButton(text="🔄 Refresh", callback_data=_online_page_cb(mode, page)),
                  InlineKeyboardButton(text="🔓 Unlock Semua", callback_data="adm_unlock_all")])
+    if mode == "offline" and offline_entries:
+        btns.append([InlineKeyboardButton(text=f"🗑 Hapus Semua Offline ({len(offline_entries)})",
+                                          callback_data="adm_offline_delall_ask")])
     btns.append([InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin_panel")])
     await _safe_edit(call, "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
+
+
+async def _offline_rows() -> list[tuple[int, str, str, int]]:
+    """Akun yang sekarang tidak online (status dihitung ulang, bukan dari cache)."""
+    src = await _online_sources()
+    ssh_map, xray_map = src["ssh"], src["xray"]
+    async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+        async with db.execute(
+            "SELECT id, acc_type, username, COALESCE(server_id,1) FROM accounts "
+            "WHERE COALESCE(is_locked, 0) = 0"
+        ) as cur:
+            rows = await cur.fetchall()
+    out = []
+    for acc_id, acc_type, uname, sid in rows:
+        online = (uname in ssh_map) if acc_type == "ssh" else (uname in xray_map)
+        if not online:
+            out.append((acc_id, acc_type, uname, sid))
+    return out
+
+
+@router.callback_query(F.data == "adm_offline_delall_ask")
+async def cb_adm_offline_delall_ask(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    rows = await _offline_rows()
+    if not rows:
+        await call.answer("✅ Tidak ada akun offline.", show_alert=True)
+        return
+    preview = ", ".join(u for _, _, u, _ in rows[:15])
+    if len(rows) > 15:
+        preview += f", dan {len(rows) - 15} lainnya"
+    text = (
+        f"⚠️ <b>Hapus Semua Akun Offline?</b>\n\n"
+        f"• <b>Jumlah:</b> <code>{len(rows)} akun</code>\n"
+        f"• <b>Daftar:</b> <code>{html.escape(preview)}</code>\n\n"
+        f"Akun yang sedang online <b>tidak</b> akan dihapus (status dicek ulang saat eksekusi).\n"
+        f"Operasi ini tidak bisa dibatalkan."
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"✅ Ya, Hapus {len(rows)} Akun", callback_data="adm_offline_delall_do")],
+        [InlineKeyboardButton(text="❌ Batal", callback_data="adm_online:f:0")],
+    ])
+    await _safe_edit(call, text, reply_markup=kb)
+    await call.answer()
+
+
+@router.callback_query(F.data == "adm_offline_delall_do")
+async def cb_adm_offline_delall_do(call: CallbackQuery):
+    if not await _guard_admin(call):
+        return
+    await call.answer("⏳ Menghapus...")
+    rows = await _offline_rows()
+    if not rows:
+        await _safe_edit(call, "✅ Tidak ada akun offline.", reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="⬅️ Kembali", callback_data="adm_online:f:0")]]))
+        return
+
+    deleted, failed, xray_sids = [], [], set()
+    for acc_id, acc_type, uname, sid in rows:
+        try:
+            if acc_type == "ssh":
+                await delete_ssh_on_server(sid, uname)
+            elif acc_type == "zivpn":
+                await remove_zivpn_on_server(sid, uname)
+            else:
+                xray_sids.add(sid)
+            async with aiosqlite.connect(DB_PATH, timeout=15) as db:
+                await db.execute("DELETE FROM accounts WHERE id = ?", (acc_id,))
+                await db.commit()
+            deleted.append(uname)
+        except Exception as e:
+            failed.append(f"{uname} ({e})")
+    for sid in xray_sids:
+        try:
+            await sync_xray_by_server(sid)
+        except Exception as e:
+            print(f"[DELALL XRAY SYNC ERROR] {e}")
+    await generate_portable_backup_sh()
+    await add_log(call.from_user.id, "ADMIN_DEL_ALL_OFFLINE", f"{len(deleted)} akun offline dihapus")
+
+    preview = ", ".join(deleted[:20]) + (f", dan {len(deleted) - 20} lainnya" if len(deleted) > 20 else "")
+    txt = (f"✅ <b>Hapus Semua Offline Selesai</b>\n\n"
+           f"• <b>Terhapus:</b> <code>{len(deleted)} akun</code>\n"
+           f"• <b>Gagal:</b> <code>{len(failed)}</code>")
+    if deleted:
+        txt += f"\n\n<b>Daftar:</b> <code>{html.escape(preview)}</code>"
+    if failed:
+        txt += f"\n\n<b>Gagal:</b> <code>{html.escape(', '.join(failed[:10]))}</code>"
+    await _safe_edit(call, txt, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⬅️ Daftar Offline", callback_data="adm_online:f:0")],
+        [InlineKeyboardButton(text="👑 Panel Admin", callback_data="admin_panel")],
+    ]))
 
 
 @router.callback_query(F.data.startswith("adm_online_del:"))
